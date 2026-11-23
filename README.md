@@ -53,6 +53,22 @@ provider = "auto"     # auto | nvidia | amd | fake
 sample_interval_s = 5
 amd_visibility = "hip"  # hip | rocr
 fake_devices = [{ name = "Fake GPU 80GB", memory_gib = 80 }]
+
+[runtime]
+instance_bind_host = "127.0.0.1"
+stop_grace_s = 30
+log_retention_runs = 5
+
+[runtime.profiles.default]       # one entry per vLLM installation
+vllm_executable = "/opt/vllm/.venv/bin/vllm"
+env = { HF_HOME = "/models/hf" }
+```
+
+vLLM is not a dependency of electric_castle. Install it in its own environment and reference it
+from a runtime profile, for example:
+
+```bash
+uv venv /opt/vllm/.venv && uv pip install --python /opt/vllm/.venv vllm
 ```
 
 ## CLI
@@ -62,6 +78,7 @@ uv run electric-castle serve [--host H] [--port P]
 uv run electric-castle db upgrade [REVISION]
 uv run electric-castle db current
 uv run electric-castle gpus [--json]
+uv run electric-castle profiles [--json]
 uv run electric-castle openapi [-o openapi.json]
 uv run electric-castle version
 ```
