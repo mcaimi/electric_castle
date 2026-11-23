@@ -1,0 +1,83 @@
+[project]
+name = "electric-castle"
+version = "0.1.0"
+description = "Manager and REST API for vLLM instances on shared GPUs"
+readme = "README.md"
+authors = [
+    { name = "Marco Caimi", email = "mcaimi@redhat.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "alembic>=1.20.1",
+    "fastapi>=0.165.0",
+    "httpx>=0.28.1",
+    "prometheus-client>=0.26.0",
+    "psutil>=7.2.2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "sqlalchemy[asyncio]>=2.1.9",
+    "structlog>=26.1.0",
+    "typer>=0.29.2",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+electric-castle = "electric_castle.cli:app"
+
+[project.optional-dependencies]
+nvidia = [
+    "nvidia-ml-py>=13.615.71",
+]
+amd = [
+    "amdsmi>=27.2.0 ; sys_platform == 'linux'",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "asgi-lifespan>=2.1.0",
+    "hypothesis>=6.170.17",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "respx>=0.23.1",
+    "ruff>=0.17.6",
+    "types-psutil>=7.2.2.20261122",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "ASYNC", "RUF", "PT"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/electric_castle/db/migrations/versions/*" = ["E501"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["asgi_lifespan.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra -m 'not gpu and not nvidia and not amd'"
+markers = [
+    "gpu: requires a real GPU",
+    "nvidia: requires an NVIDIA GPU",
+    "amd: requires an AMD GPU",
+]
+filterwarnings = ["error::DeprecationWarning:electric_castle.*"]

@@ -1,0 +1,21 @@
+# Project documentation is kept local and never committed
+docs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Local runtime data
+*.db
+*.db-wal
+*.db-shm
+electric_castle.toml
