@@ -83,3 +83,29 @@ def test_gpus_explicit_vendor_unavailable(tmp_path: Path) -> None:
     result = runner.invoke(app, ["-c", str(cfg), "gpus"])
     assert result.exit_code == 1
     assert "amdsmi" in result.output
+
+
+def test_profiles(tmp_path: Path) -> None:
+    import shlex
+    import sys
+
+    fake = Path(__file__).parent.parent / "fixtures" / "fake_vllm.py"
+    exe = tmp_path / "vllm"
+    exe.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {fake} "$@"\n')
+    exe.chmod(0o755)
+    cfg = tmp_path / "ec.toml"
+    cfg.write_text(
+        f'[runtime.profiles.good]\nvllm_executable = "{exe}"\n'
+        f'[runtime.profiles.broken]\nvllm_executable = "{tmp_path / "missing"}"\n'
+    )
+    result = runner.invoke(app, ["-c", str(cfg), "profiles", "--json"])
+    assert result.exit_code == 1
+    by_name = {p["name"]: p for p in json.loads(result.stdout)}
+    assert by_name["good"]["version"] == "0.0.0+fake"
+    assert by_name["broken"]["error"] == "executable not found"
+
+
+def test_profiles_none_configured(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["-c", str(_config(tmp_path)), "profiles"])
+    assert result.exit_code == 0
+    assert "no runtime profiles configured" in result.stdout

@@ -137,6 +137,28 @@ def gpus(
 
 
 @app.command()
+def profiles(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+) -> None:
+    """Check configured vLLM runtime profiles and report their versions."""
+    from electric_castle.runtime.profiles import probe_profile
+
+    settings = _settings(ctx)
+    statuses = [probe_profile(name, p) for name, p in sorted(settings.runtime.profiles.items())]
+    if as_json:
+        typer.echo(json.dumps([s.model_dump() for s in statuses], indent=2))
+    elif not statuses:
+        typer.echo("no runtime profiles configured")
+    else:
+        for s in statuses:
+            detail = s.version if s.error is None else f"ERROR: {s.error}"
+            typer.echo(f"{s.name:<16}{detail:<32}{s.vllm_executable}")
+    if any(s.error for s in statuses):
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def version() -> None:
     """Print the version."""
     typer.echo(__version__)
