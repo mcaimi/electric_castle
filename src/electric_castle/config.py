@@ -7,6 +7,7 @@ variables (``__`` separates nested keys), a TOML file, built-in defaults.
 from __future__ import annotations
 
 import os
+import re
 import socket
 from pathlib import Path
 from typing import Literal
@@ -67,6 +68,63 @@ class GpuSettings(BaseModel):
     )
 
 
+# Environment keys the manager controls; profiles and instance specs may not set them.
+RESERVED_ENV_PREFIXES = ("EC_",)
+RESERVED_ENV_KEYS = frozenset(
+    {
+        "CUDA_VISIBLE_DEVICES",
+        "CUDA_DEVICE_ORDER",
+        "HIP_VISIBLE_DEVICES",
+        "ROCR_VISIBLE_DEVICES",
+    }
+)
+
+PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def reserved_env_keys(env: dict[str, str]) -> list[str]:
+    return sorted(k for k in env if k in RESERVED_ENV_KEYS or k.startswith(RESERVED_ENV_PREFIXES))
+
+
+class RuntimeProfile(BaseModel):
+    """A vLLM installation, usually its own virtualenv."""
+
+    model_config = {"extra": "forbid"}
+
+    vllm_executable: Path
+    env: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("vllm_executable")
+    @classmethod
+    def _expand_executable(cls, value: Path) -> Path:
+        return value.expanduser()
+
+    @field_validator("env")
+    @classmethod
+    def _no_reserved_env(cls, value: dict[str, str]) -> dict[str, str]:
+        if reserved := reserved_env_keys(value):
+            raise ValueError(f"reserved environment keys: {', '.join(reserved)}")
+        return value
+
+
+class RuntimeSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    backend: Literal["subprocess"] = "subprocess"
+    instance_bind_host: str = "127.0.0.1"
+    stop_grace_s: float = Field(default=30.0, ge=0)
+    log_retention_runs: int = Field(default=5, ge=1)
+    profiles: dict[str, RuntimeProfile] = Field(default_factory=dict)
+
+    @field_validator("profiles")
+    @classmethod
+    def _profile_names(cls, value: dict[str, RuntimeProfile]) -> dict[str, RuntimeProfile]:
+        for name in value:
+            if not PROFILE_NAME_RE.match(name):
+                raise ValueError(f"invalid profile name {name!r}")
+        return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="EC_",
@@ -80,6 +138,11 @@ class Settings(BaseSettings):
     logging: LoggingSettings = LoggingSettings()
     database: DatabaseSettings = DatabaseSettings()
     gpu: GpuSettings = GpuSettings()
+    runtime: RuntimeSettings = RuntimeSettings()
+
+    @property
+    def instances_dir(self) -> Path:
+        return self.data_dir / "instances"
 
     @field_validator("data_dir")
     @classmethod
