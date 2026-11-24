@@ -256,6 +256,10 @@ class EventRepo:
             stmt = stmt.where(EventRecord.id > after_id)
         return list((await self.session.scalars(stmt)).all())
 
+    async def delete_before(self, cutoff: datetime) -> int:
+        result = await self.session.execute(delete(EventRecord).where(EventRecord.ts < cutoff))
+        return int(getattr(result, "rowcount", 0) or 0)
+
 
 class ApiKeyRepo:
     def __init__(self, session: AsyncSession) -> None:
