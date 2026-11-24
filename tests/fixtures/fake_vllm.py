@@ -9,6 +9,7 @@ Behaviour flags (pass through ``extra_args``):
   --fake-startup-delay S      wait S seconds before listening
   --fake-crash-after S        exit with --fake-exit-code S seconds after becoming ready
   --fake-exit-code N          exit code used by --fake-crash-after (default 3)
+  --fake-crash-once PATH      only crash if PATH does not exist yet (and create it)
   --fake-health-fail-after S  /health returns 500 after S seconds
   --fake-ignore-sigterm       ignore SIGTERM (forces the manager to SIGKILL)
   --fake-shutdown-delay S     take S seconds to shut down after SIGTERM
@@ -50,6 +51,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     serve.add_argument("--fake-startup-delay", type=float, default=0.0)
     serve.add_argument("--fake-crash-after", type=float, default=None)
     serve.add_argument("--fake-exit-code", type=int, default=3)
+    serve.add_argument("--fake-crash-once", default=None)
     serve.add_argument("--fake-health-fail-after", type=float, default=None)
     serve.add_argument("--fake-ignore-sigterm", action="store_true")
     serve.add_argument("--fake-shutdown-delay", type=float, default=0.0)
@@ -123,6 +125,13 @@ def metrics(state: State) -> str:
             f"vllm:prompt_tokens_total{{{labels}}} {state.requests * 10}.0",
             "# TYPE vllm:generation_tokens_total counter",
             f"vllm:generation_tokens_total{{{labels}}} {state.requests * 20}.0",
+            "# TYPE vllm:request_success_total counter",
+            f'vllm:request_success_total{{{labels},finished_reason="stop"}} {state.requests}.0',
+            f'vllm:request_success_total{{{labels},finished_reason="length"}} 1.0',
+            "# TYPE vllm:time_to_first_token_seconds histogram",
+            f'vllm:time_to_first_token_seconds_bucket{{{labels},le="+Inf"}} {state.requests}.0',
+            f"vllm:time_to_first_token_seconds_sum{{{labels}}} {state.requests * 0.05}",
+            f"vllm:time_to_first_token_seconds_count{{{labels}}} {state.requests}.0",
             "",
         ]
     )
@@ -156,6 +165,13 @@ def serve(args: argparse.Namespace) -> int:
 
     if stop.wait(args.fake_startup_delay):
         return 0
+
+    if args.fake_crash_once:
+        marker = args.fake_crash_once
+        if os.path.exists(marker):
+            args.fake_crash_after = None
+        else:
+            open(marker, "w").close()
 
     state = State(args)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
