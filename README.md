@@ -322,3 +322,7 @@ Smoke tests for a real GPU host are deselected by default:
 ELECTRIC_CASTLE_HW_VLLM=/opt/vllm/.venv/bin/vllm \
 uv run --extra nvidia pytest -m gpu tests/hardware -v      # or --extra amd
 ```
+
+## License
+
+This project is released under the GPLv3 License
