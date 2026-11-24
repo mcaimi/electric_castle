@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import uvicorn
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from electric_castle import __version__
 from electric_castle.config import ConfigError, Settings, load_settings
@@ -24,6 +27,8 @@ app = typer.Typer(
 )
 db_app = typer.Typer(help="Database schema management.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+apikey_app = typer.Typer(help="API key management.", no_args_is_help=True)
+app.add_typer(apikey_app, name="apikey")
 
 
 @app.callback()
@@ -185,3 +190,94 @@ def db_current(ctx: typer.Context) -> None:
     current = asyncio.run(migrate.current_revision(settings.database_url))
     head = migrate.head_revision()
     typer.echo(f"current: {current or '<none>'}  head: {head}")
+
+
+def _run_db[T](settings: Settings, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Migrate, then run ``fn`` in a transaction."""
+    from electric_castle.db.engine import create_engine, create_session_factory
+
+    migrate.upgrade(settings.database_url)
+
+    async def runner() -> T:
+        engine = create_engine(settings.database_url)
+        try:
+            async with create_session_factory(engine).begin() as session:
+                return await fn(session)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(runner())
+
+
+@apikey_app.command("create")
+def apikey_create(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Option(help="Label for the key.")],
+    scope: Annotated[
+        list[str], typer.Option("--scope", "-s", help="read, write or admin (repeatable).")
+    ],
+) -> None:
+    """Create an API key and print its token (shown only once)."""
+    from electric_castle.db.repo import ApiKeyRepo
+    from electric_castle.security import SCOPE_LEVELS
+
+    unknown = sorted(set(scope) - set(SCOPE_LEVELS))
+    if unknown:
+        typer.echo(f"error: unknown scope(s): {', '.join(unknown)}", err=True)
+        raise typer.Exit(code=2)
+    settings = _settings(ctx)
+
+    async def create(session: AsyncSession) -> tuple[str, str, list[str]]:
+        key, token = ApiKeyRepo(session).create(name, scope, datetime.now(UTC))
+        return key.id, token, key.scopes
+
+    key_id, token, scopes = _run_db(settings, create)
+    typer.echo(f"id:     {key_id}\nscopes: {', '.join(scopes)}\ntoken:  {token}")
+    typer.echo("Store the token now; it cannot be shown again.", err=True)
+
+
+@apikey_app.command("list")
+def apikey_list(ctx: typer.Context) -> None:
+    """List API keys."""
+    from electric_castle.db.repo import ApiKeyRepo
+
+    async def fetch(session: AsyncSession) -> list[tuple[str, str, str, str, str]]:
+        return [
+            (
+                k.id,
+                k.prefix,
+                k.name,
+                ",".join(k.scopes),
+                "revoked" if k.revoked_at else "active",
+            )
+            for k in await ApiKeyRepo(session).list_all()
+        ]
+
+    rows = _run_db(_settings(ctx), fetch)
+    if not rows:
+        typer.echo("no API keys")
+        return
+    for key_id, prefix, name, scopes, state in rows:
+        typer.echo(f"{key_id}  {prefix}  {state:<8}{scopes:<18}{name}")
+
+
+@apikey_app.command("revoke")
+def apikey_revoke(
+    ctx: typer.Context,
+    key: Annotated[str, typer.Argument(help="Key id or token prefix.")],
+) -> None:
+    """Revoke an API key."""
+    from electric_castle.db.repo import ApiKeyRepo
+
+    async def revoke(session: AsyncSession) -> bool:
+        row = await ApiKeyRepo(session).resolve(key)
+        if row is None:
+            return False
+        if row.revoked_at is None:
+            row.revoked_at = datetime.now(UTC)
+        return True
+
+    if not _run_db(_settings(ctx), revoke):
+        typer.echo(f"error: no API key {key!r}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo("revoked")

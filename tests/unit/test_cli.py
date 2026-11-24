@@ -109,3 +109,32 @@ def test_profiles_none_configured(tmp_path: Path) -> None:
     result = runner.invoke(app, ["-c", str(_config(tmp_path)), "profiles"])
     assert result.exit_code == 0
     assert "no runtime profiles configured" in result.stdout
+
+
+def test_apikey_create_list_revoke(tmp_path: Path) -> None:
+    cfg = str(_config(tmp_path))
+    result = runner.invoke(app, ["-c", cfg, "apikey", "create", "--name", "ops", "-s", "write"])
+    assert result.exit_code == 0, result.output
+    fields = dict(line.split(":", 1) for line in result.stdout.strip().splitlines())
+    token = fields["token"].strip()
+    key_id = fields["id"].strip()
+    assert token.startswith("ec_")
+    assert fields["scopes"].strip() == "write"
+
+    listed = runner.invoke(app, ["-c", cfg, "apikey", "list"])
+    assert key_id in listed.stdout
+    assert "active" in listed.stdout
+
+    prefix = token.split("_")[1]
+    assert runner.invoke(app, ["-c", cfg, "apikey", "revoke", prefix]).exit_code == 0
+    assert "revoked" in runner.invoke(app, ["-c", cfg, "apikey", "list"]).stdout
+    missing = runner.invoke(app, ["-c", cfg, "apikey", "revoke", "nope"])
+    assert missing.exit_code == 1
+
+
+def test_apikey_rejects_unknown_scope(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app, ["-c", str(_config(tmp_path)), "apikey", "create", "--name", "x", "-s", "root"]
+    )
+    assert result.exit_code == 2
+    assert "unknown scope" in result.output
