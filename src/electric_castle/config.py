@@ -20,7 +20,7 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-from electric_castle.domain.specs import reserved_env_keys
+from electric_castle.domain.specs import HealthPolicy, RestartPolicy, reserved_env_keys
 from electric_castle.security import TOKEN_RE
 
 CONFIG_FILE_ENV = "EC_CONFIG_FILE"
@@ -52,6 +52,7 @@ class DatabaseSettings(BaseModel):
 
     url: str = ""
     auto_migrate: bool = True
+    event_retention_days: float = Field(default=30.0, ge=0, description="0 keeps events forever.")
 
 
 class FakeDeviceSettings(BaseModel):
@@ -83,6 +84,7 @@ class AuthSettings(BaseModel):
     bootstrap_keys: list[SecretStr] = Field(
         default_factory=list, description="Full tokens accepted with admin scope."
     )
+    metrics_require_auth: bool = False
 
     @field_validator("bootstrap_keys")
     @classmethod
@@ -91,6 +93,24 @@ class AuthSettings(BaseModel):
             if not TOKEN_RE.match(key.get_secret_value()):
                 raise ValueError("bootstrap keys must look like ec_<8 hex>_<secret>")
         return value
+
+
+class MetricsSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    interval_s: float = Field(default=5.0, gt=0)
+    scrape_timeout_s: float = Field(default=2.0, gt=0)
+
+
+class SupervisionSettings(BaseModel):
+    """Node-wide limits that keep many failing instances from overwhelming the host."""
+
+    model_config = {"extra": "forbid"}
+
+    max_concurrent_starts: int = Field(default=4, ge=1)
+    storm_restarts: int = Field(default=20, ge=1)
+    storm_window_s: float = Field(default=300.0, gt=0)
+    storm_backoff_s: float = Field(default=300.0, gt=0)
 
 
 class PortsSettings(BaseModel):
@@ -104,13 +124,6 @@ class PortsSettings(BaseModel):
         if self.range_start > self.range_end:
             raise ValueError("range_start must not exceed range_end")
         return self
-
-
-class HealthSettings(BaseModel):
-    model_config = {"extra": "forbid"}
-
-    startup_timeout_s: float = Field(default=900.0, gt=0)
-    timeout_s: float = Field(default=5.0, gt=0)
 
 
 PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -144,6 +157,9 @@ class RuntimeSettings(BaseModel):
     instance_bind_host: str = "127.0.0.1"
     stop_grace_s: float = Field(default=30.0, ge=0)
     log_retention_runs: int = Field(default=5, ge=1)
+    orphan_policy: Literal["kill", "adopt", "ignore"] = "kill"
+    gpu_release_timeout_s: float = Field(default=30.0, ge=0)
+    log_max_bytes: int = Field(default=100 * 1024 * 1024, ge=4096)
     profiles: dict[str, RuntimeProfile] = Field(default_factory=dict)
 
     @field_validator("profiles")
@@ -170,7 +186,10 @@ class Settings(BaseSettings):
     gpu: GpuSettings = GpuSettings()
     auth: AuthSettings = AuthSettings()
     ports: PortsSettings = PortsSettings()
-    health: HealthSettings = HealthSettings()
+    health: HealthPolicy = HealthPolicy()
+    restart: RestartPolicy = RestartPolicy()
+    metrics: MetricsSettings = MetricsSettings()
+    supervision: SupervisionSettings = SupervisionSettings()
     runtime: RuntimeSettings = RuntimeSettings()
 
     @property
