@@ -82,6 +82,11 @@ class Instance(Base):
     runtime_backend: Mapped[str] = mapped_column(String(32))
     runtime_handle: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     run_count: Mapped[int] = mapped_column(Integer, default=0)
+    restart_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    restart_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    streak_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    backoff_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    running_since: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
