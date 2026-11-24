@@ -59,6 +59,8 @@ select = ["E", "W", "F", "I", "UP", "B", "SIM", "ASYNC", "RUF", "PT"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/electric_castle/db/migrations/versions/*" = ["E501"]
+# Reading small local log files in tests is fine.
+"tests/**" = ["ASYNC230", "ASYNC240"]
 
 [tool.mypy]
 strict = true
