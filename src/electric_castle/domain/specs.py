@@ -81,8 +81,73 @@ class GpuRequest(BaseModel):
         return self
 
 
+class HealthPolicy(BaseModel):
+    """When an instance counts as healthy. Probes hit vLLM's ``/health``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    startup_timeout_s: float = Field(default=900.0, gt=0)
+    interval_s: float = Field(default=10.0, gt=0)
+    timeout_s: float = Field(default=5.0, gt=0)
+    failure_threshold: int = Field(default=3, ge=1)
+
+
+class RestartPolicy(BaseModel):
+    """What happens when an instance dies, fails its health checks or never becomes healthy."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    policy: Literal["always", "on-failure", "never"] = "always"
+    backoff_base_s: float = Field(default=5.0, gt=0)
+    backoff_max_s: float = Field(default=300.0, gt=0)
+    max_restarts: int = Field(default=5, ge=0, description="Per window; then the instance fails.")
+    window_s: float = Field(default=600.0, gt=0)
+    stable_reset_s: float = Field(
+        default=600.0, gt=0, description="Healthy this long and the restart streak resets."
+    )
+
+
+class HealthOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    startup_timeout_s: float | None = Field(default=None, gt=0)
+    interval_s: float | None = Field(default=None, gt=0)
+    timeout_s: float | None = Field(default=None, gt=0)
+    failure_threshold: int | None = Field(default=None, ge=1)
+
+
+class RestartOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    policy: Literal["always", "on-failure", "never"] | None = None
+    backoff_base_s: float | None = Field(default=None, gt=0)
+    backoff_max_s: float | None = Field(default=None, gt=0)
+    max_restarts: int | None = Field(default=None, ge=0)
+    window_s: float | None = Field(default=None, gt=0)
+    stable_reset_s: float | None = Field(default=None, gt=0)
+
+
+def merge_health(base: HealthPolicy, override: HealthOverride | None) -> HealthPolicy:
+    if override is None:
+        return base
+    return HealthPolicy.model_validate(
+        {**base.model_dump(), **override.model_dump(exclude_none=True)}
+    )
+
+
+def merge_restart(base: RestartPolicy, override: RestartOverride | None) -> RestartPolicy:
+    if override is None:
+        return base
+    return RestartPolicy.model_validate(
+        {**base.model_dump(), **override.model_dump(exclude_none=True)}
+    )
+
+
 class InstanceSpec(BaseModel):
-    """A vLLM instance. Tensor parallel size equals ``gpu.count``."""
+    """A vLLM instance. Tensor parallel size equals ``gpu.count``.
+
+    ``health`` and ``restart`` override the server-wide defaults field by field.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -95,6 +160,8 @@ class InstanceSpec(BaseModel):
     dtype: str | None = Field(default=None, pattern=r"^[a-z0-9_]+$")
     extra_args: list[str] = Field(default_factory=list)
     extra_env: dict[str, str] = Field(default_factory=dict)
+    health: HealthOverride | None = None
+    restart: RestartOverride | None = None
 
     @field_validator("name")
     @classmethod
@@ -132,6 +199,8 @@ class InstanceSpecPatch(BaseModel):
     dtype: str | None = None
     extra_args: list[str] | None = None
     extra_env: dict[str, str] | None = None
+    health: HealthOverride | None = None
+    restart: RestartOverride | None = None
 
     def apply(self, spec: InstanceSpec) -> InstanceSpec:
         changes = self.model_dump(exclude_unset=True)

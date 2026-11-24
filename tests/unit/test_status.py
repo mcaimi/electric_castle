@@ -29,7 +29,7 @@ def test_happy_path() -> None:
 
 @pytest.mark.parametrize(
     ("status", "event"),
-    [(S.RUNNING, E.LAUNCHED), (S.STOPPED, E.STOP), (S.PENDING, E.HEALTHY), (S.FAILED, E.EXITED)],
+    [(S.RUNNING, E.LAUNCHED), (S.STOPPED, E.STOP), (S.PENDING, E.HEALTHY), (S.FAILED, E.GIVE_UP)],
 )
 def test_illegal(status: InstanceStatus, event: Event) -> None:
     with pytest.raises(IllegalTransition):
@@ -43,3 +43,14 @@ def test_every_status_is_reachable_and_can_stop() -> None:
         if status in (S.STOPPED, S.FAILED, S.STOPPING):
             continue
         assert (status, E.STOP) in TRANSITIONS, status
+
+
+def test_failure_paths() -> None:
+    for status in (S.STARTING, S.RUNNING, S.UNHEALTHY):
+        assert next_status(status, E.RETRY_LATER) is S.BACKOFF
+        assert next_status(status, E.GIVE_UP) is S.FAILED
+    assert next_status(S.RUNNING, E.PROBE_FAILED) is S.UNHEALTHY
+    assert next_status(S.BACKOFF, E.RELAUNCH) is S.SCHEDULED
+    assert next_status(S.BACKOFF, E.STOP) is S.STOPPED
+    for status in (S.SCHEDULED, S.STARTING, S.RUNNING, S.UNHEALTHY, S.BACKOFF):
+        assert next_status(status, E.GPU_LOST) is S.FAILED
