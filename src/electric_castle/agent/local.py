@@ -10,6 +10,7 @@ import httpx
 from electric_castle.agent.base import AgentError
 from electric_castle.config import RuntimeSettings
 from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, NodeInventory
+from electric_castle.domain.metrics import VllmStats
 from electric_castle.domain.runtime import (
     ExitInfo,
     HealthResult,
@@ -20,6 +21,7 @@ from electric_castle.domain.runtime import (
     RuntimeState,
 )
 from electric_castle.gpu.base import GpuProvider, GpuProviderError
+from electric_castle.metrics.vllm_scraper import parse_vllm_metrics
 from electric_castle.runtime.base import RuntimeBackend, RuntimeLaunchError
 from electric_castle.runtime.command import CommandError, build_env, build_vllm_argv
 
@@ -118,23 +120,38 @@ class LocalNodeAgent:
     async def usage(self, handle: RuntimeHandle) -> ProcessUsage:
         return await self.backend.usage(handle)
 
-    async def read_logs(self, handle: RuntimeHandle, tail: int) -> list[str]:
-        return await self.backend.read_logs(handle, tail)
+    async def read_logs(self, instance_id: str, run_no: int, tail: int) -> list[str]:
+        return await self.backend.read_logs(instance_id, run_no, tail)
+
+    async def trim_logs(self, instance_id: str, run_no: int, max_bytes: int) -> bool:
+        return await self.backend.trim_logs(instance_id, run_no, max_bytes)
 
     # -- network ----------------------------------------------------------------------------
 
     async def probe_health(self, port: int, timeout_s: float) -> HealthResult:
-        if self._http is None:
-            self._http = httpx.AsyncClient()
         url = f"http://{self._probe_host()}:{port}/health"
         try:
-            response = await self._http.get(url, timeout=timeout_s)
+            response = await self._client().get(url, timeout=timeout_s)
         except httpx.HTTPError as exc:
             return HealthResult(ok=False, error=f"{type(exc).__name__}: {exc}".rstrip(": "))
         return HealthResult(ok=response.status_code == 200, status_code=response.status_code)
 
+    async def scrape_vllm(self, port: int, timeout_s: float) -> VllmStats | None:
+        url = f"http://{self._probe_host()}:{port}/metrics"
+        try:
+            response = await self._client().get(url, timeout=timeout_s)
+            response.raise_for_status()
+            return parse_vllm_metrics(response.text)
+        except (httpx.HTTPError, ValueError):
+            return None
+
     async def check_port_free(self, port: int) -> bool:
         return await asyncio.to_thread(_port_free, self.runtime.instance_bind_host, port)
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http is None:
+            self._http = httpx.AsyncClient()
+        return self._http
 
     async def close(self) -> None:
         if self._http is not None:

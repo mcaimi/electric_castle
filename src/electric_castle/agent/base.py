@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, NodeInventory
+from electric_castle.domain.metrics import VllmStats
 from electric_castle.domain.runtime import (
     ExitInfo,
     HealthResult,
@@ -44,9 +45,15 @@ class NodeAgent(Protocol):
 
     async def usage(self, handle: RuntimeHandle) -> ProcessUsage: ...
 
-    async def read_logs(self, handle: RuntimeHandle, tail: int) -> list[str]: ...
+    async def read_logs(self, instance_id: str, run_no: int, tail: int) -> list[str]: ...
+
+    async def trim_logs(self, instance_id: str, run_no: int, max_bytes: int) -> bool: ...
 
     async def probe_health(self, port: int, timeout_s: float) -> HealthResult: ...
+
+    async def scrape_vllm(self, port: int, timeout_s: float) -> VllmStats | None:
+        """Parsed ``/metrics`` of an instance; ``None`` when unreachable or unparsable."""
+        ...
 
     async def check_port_free(self, port: int) -> bool: ...
 
