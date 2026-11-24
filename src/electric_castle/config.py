@@ -12,13 +12,16 @@ import socket
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+
+from electric_castle.domain.specs import reserved_env_keys
+from electric_castle.security import TOKEN_RE
 
 CONFIG_FILE_ENV = "EC_CONFIG_FILE"
 DEFAULT_CONFIG_FILE = Path("electric_castle.toml")
@@ -34,6 +37,7 @@ class ServerSettings(BaseModel):
     host: str = "0.0.0.0"
     port: int = Field(default=8800, ge=1, le=65535)
     openapi_enabled: bool = True
+    openapi_require_auth: bool = False
 
 
 class LoggingSettings(BaseModel):
@@ -66,24 +70,50 @@ class GpuSettings(BaseModel):
     fake_devices: list[FakeDeviceSettings] = Field(
         default_factory=lambda: [FakeDeviceSettings(), FakeDeviceSettings()]
     )
+    headroom_fraction: float = Field(default=0.05, ge=0, lt=0.5)
+    per_instance_overhead_mib: int = Field(default=512, ge=0)
+    whole_gpu_utilization: float = Field(default=0.90, gt=0, le=1)
+    free_memory_margin_mib: int = Field(default=256, ge=0)
 
 
-# Environment keys the manager controls; profiles and instance specs may not set them.
-RESERVED_ENV_PREFIXES = ("EC_",)
-RESERVED_ENV_KEYS = frozenset(
-    {
-        "CUDA_VISIBLE_DEVICES",
-        "CUDA_DEVICE_ORDER",
-        "HIP_VISIBLE_DEVICES",
-        "ROCR_VISIBLE_DEVICES",
-    }
-)
+class AuthSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    enabled: bool = True
+    bootstrap_keys: list[SecretStr] = Field(
+        default_factory=list, description="Full tokens accepted with admin scope."
+    )
+
+    @field_validator("bootstrap_keys")
+    @classmethod
+    def _token_format(cls, value: list[SecretStr]) -> list[SecretStr]:
+        for key in value:
+            if not TOKEN_RE.match(key.get_secret_value()):
+                raise ValueError("bootstrap keys must look like ec_<8 hex>_<secret>")
+        return value
+
+
+class PortsSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    range_start: int = Field(default=8100, ge=1, le=65535)
+    range_end: int = Field(default=8199, ge=1, le=65535)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PortsSettings:
+        if self.range_start > self.range_end:
+            raise ValueError("range_start must not exceed range_end")
+        return self
+
+
+class HealthSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    startup_timeout_s: float = Field(default=900.0, gt=0)
+    timeout_s: float = Field(default=5.0, gt=0)
+
 
 PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-
-
-def reserved_env_keys(env: dict[str, str]) -> list[str]:
-    return sorted(k for k in env if k in RESERVED_ENV_KEYS or k.startswith(RESERVED_ENV_PREFIXES))
 
 
 class RuntimeProfile(BaseModel):
@@ -138,6 +168,9 @@ class Settings(BaseSettings):
     logging: LoggingSettings = LoggingSettings()
     database: DatabaseSettings = DatabaseSettings()
     gpu: GpuSettings = GpuSettings()
+    auth: AuthSettings = AuthSettings()
+    ports: PortsSettings = PortsSettings()
+    health: HealthSettings = HealthSettings()
     runtime: RuntimeSettings = RuntimeSettings()
 
     @property
