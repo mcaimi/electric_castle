@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from electric_castle.controller.manager import InstanceManager
 from electric_castle.metrics.gpu_sampler import GpuSampler, GpuTelemetry
 
 
@@ -22,5 +23,11 @@ def get_telemetry(request: Request) -> GpuTelemetry:
     return sampler.telemetry
 
 
+def get_manager(request: Request) -> InstanceManager:
+    manager: InstanceManager = request.app.state.manager
+    return manager
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 TelemetryDep = Annotated[GpuTelemetry, Depends(get_telemetry)]
+ManagerDep = Annotated[InstanceManager, Depends(get_manager)]

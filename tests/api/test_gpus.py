@@ -19,6 +19,8 @@ async def test_list_gpus(client: httpx.AsyncClient) -> None:
     assert g["telemetry"]["memory_used_bytes"] == 0
     assert g["telemetry"]["memory_used_ratio"] == 0.0
     assert g["processes"] == []
+    assert g["reservations"] == []
+    assert g["reserved_fraction"] == 0.0
 
 
 async def test_filter_by_node(client: httpx.AsyncClient) -> None:
@@ -26,7 +28,8 @@ async def test_filter_by_node(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/v1/gpus?node_id=elsewhere")).json()["items"] == []
 
 
-async def test_get_gpu_with_live_processes(client: httpx.AsyncClient, app: FastAPI) -> None:
+async def test_get_gpu_with_live_processes(client: httpx.AsyncClient, running_app: FastAPI) -> None:
+    app = running_app
     fake: FakeProvider = app.state.agent.gpu
     fake.set_process_usage(4242, "GPU-fake-0001", 20 * GIB)
     fake.set_utilization("GPU-fake-0001", 0.75)

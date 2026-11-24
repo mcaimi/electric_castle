@@ -41,7 +41,8 @@ async def test_unknown_route_uses_error_envelope(client: httpx.AsyncClient) -> N
     assert r.json() == {"error": {"code": "not_found", "message": "Not Found"}}
 
 
-async def test_openapi_served(client: httpx.AsyncClient) -> None:
+async def test_openapi_served(anon_client: httpx.AsyncClient) -> None:
+    client = anon_client
     r = await client.get("/api/v1/openapi.json")
     assert r.status_code == 200
     schema = r.json()

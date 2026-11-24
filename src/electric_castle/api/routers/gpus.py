@@ -7,10 +7,11 @@ from datetime import datetime
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
+from electric_castle.api.auth import scoped
 from electric_castle.api.deps import SessionDep, TelemetryDep
 from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.db.models import Gpu
-from electric_castle.db.repo import GpuRepo
+from electric_castle.db.repo import GpuRepo, ReservationRepo, ReservationView
 from electric_castle.domain.gpu import GpuSample
 from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
@@ -44,6 +45,13 @@ class GpuProcessView(BaseModel):
     used_bytes: int | None = Field(description="Null when the driver cannot attribute memory.")
 
 
+class GpuReservationView(BaseModel):
+    instance_id: str
+    instance_name: str
+    memory_fraction: float
+    exclusive: bool
+
+
 class GpuView(BaseModel):
     uuid: str
     node_id: str
@@ -56,6 +64,8 @@ class GpuView(BaseModel):
     present: bool = Field(description="False when the GPU was not detected at the last startup.")
     first_seen: datetime
     last_seen: datetime
+    reserved_fraction: float = Field(description="Sum of memory fractions reserved by instances.")
+    reservations: list[GpuReservationView]
     telemetry: GpuTelemetryView | None
     processes: list[GpuProcessView]
 
@@ -64,7 +74,7 @@ class GpuList(BaseModel):
     items: list[GpuView]
 
 
-def _view(row: Gpu, telemetry: GpuTelemetry) -> GpuView:
+def _view(row: Gpu, telemetry: GpuTelemetry, reservations: list[ReservationView]) -> GpuView:
     sample = telemetry.sample_for(row.uuid) if row.present else None
     procs = telemetry.processes_for(row.uuid) if row.present else []
     return GpuView(
@@ -79,28 +89,48 @@ def _view(row: Gpu, telemetry: GpuTelemetry) -> GpuView:
         present=row.present,
         first_seen=row.first_seen,
         last_seen=row.last_seen,
+        reserved_fraction=round(sum(r.memory_fraction for r in reservations), 6),
+        reservations=[
+            GpuReservationView(
+                instance_id=r.instance_id,
+                instance_name=r.instance_name,
+                memory_fraction=r.memory_fraction,
+                exclusive=r.exclusive,
+            )
+            for r in reservations
+        ],
         telemetry=GpuTelemetryView.from_sample(sample) if sample else None,
         processes=[GpuProcessView(pid=p.pid, used_bytes=p.used_bytes) for p in procs],
     )
 
 
-@router.get("", summary="List GPUs")
-async def list(
+async def _reservations(session: SessionDep) -> dict[str, list[ReservationView]]:
+    by_gpu: dict[str, list[ReservationView]] = {}
+    for r in await ReservationRepo(session).all_with_instances():
+        by_gpu.setdefault(r.gpu_uuid, []).append(r)
+    return by_gpu
+
+
+@router.get("", name="list", summary="List GPUs", **scoped("read"))
+async def list_gpus(
     session: SessionDep,
     telemetry: TelemetryDep,
     node_id: str | None = Query(default=None, description="Only GPUs of this node."),
 ) -> GpuList:
     rows = await GpuRepo(session).list_all(node_id=node_id)
-    return GpuList(items=[_view(r, telemetry) for r in rows])
+    held = await _reservations(session)
+    return GpuList(items=[_view(r, telemetry, held.get(r.uuid, [])) for r in rows])
 
 
 @router.get(
     "/{uuid}",
+    name="get",
     summary="Get a GPU",
+    **scoped("read"),
     responses={404: {"model": ErrorResponse, "description": "Unknown GPU"}},
 )
-async def get(uuid: str, session: SessionDep, telemetry: TelemetryDep) -> GpuView:
+async def get_gpu(uuid: str, session: SessionDep, telemetry: TelemetryDep) -> GpuView:
     row = await GpuRepo(session).get(uuid)
     if row is None:
         raise ApiError(404, "gpu_not_found", f"GPU {uuid!r} not found", {"uuid": uuid})
-    return _view(row, telemetry)
+    return _view(row, telemetry, (await _reservations(session)).get(uuid, []))

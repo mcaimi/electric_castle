@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import shlex
 import signal
 import socket
-import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
@@ -20,21 +18,7 @@ from electric_castle.domain.runtime import LaunchSpec, RuntimeHandle
 from electric_castle.runtime.command import build_env, build_vllm_argv
 from electric_castle.runtime.subprocess import SubprocessBackend
 
-FAKE_VLLM = Path(__file__).parent.parent / "fixtures" / "fake_vllm.py"
-
 Launcher = Callable[..., Awaitable[tuple[RuntimeHandle, int]]]
-
-
-@pytest.fixture(scope="session")
-def fake_vllm_executable(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A ``vllm`` executable that execs the fake server with this interpreter."""
-    exe = tmp_path_factory.mktemp("vllm-venv") / "bin" / "vllm"
-    exe.parent.mkdir()
-    exe.write_text(
-        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE_VLLM))} "$@"\n'
-    )
-    exe.chmod(0o755)
-    return exe
 
 
 @pytest.fixture
