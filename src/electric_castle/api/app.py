@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
@@ -11,22 +12,35 @@ from typing import Any
 import structlog
 from fastapi import Depends, FastAPI
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import APIRoute
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from electric_castle import __version__
 from electric_castle.agent.local import LocalNodeAgent
 from electric_castle.api.auth import require_read
 from electric_castle.api.errors import ErrorResponse, install_error_handlers
-from electric_castle.api.routers import apikeys, events, gpus, instances, system
+from electric_castle.api.routers import (
+    apikeys,
+    events,
+    gpus,
+    instances,
+    metrics,
+    nodes,
+    system,
+)
 from electric_castle.config import Settings, load_settings
+from electric_castle.controller.housekeeping import Housekeeper
 from electric_castle.controller.manager import InstanceManager, ManagerConfig
 from electric_castle.db import migrate
 from electric_castle.db.engine import create_engine, create_session_factory
 from electric_castle.db.repo import ApiKeyRepo, NodeRepo
 from electric_castle.gpu.factory import create_provider
+from electric_castle.metrics.collector import MetricsCollector
 from electric_castle.metrics.gpu_sampler import GpuSampler
+from electric_castle.metrics.prometheus import build_registry
 from electric_castle.runtime.factory import create_backend
+from electric_castle.runtime.profiles import probe_profile
 
 API_PREFIX = "/api/v1"
 
@@ -35,7 +49,9 @@ OPENAPI_TAGS = [
     {"name": "instances", "description": "vLLM instance lifecycle."},
     {"name": "scheduling", "description": "Placement dry runs."},
     {"name": "gpus", "description": "GPU inventory, reservations and live telemetry."},
+    {"name": "nodes", "description": "Nodes and their vLLM runtime profiles."},
     {"name": "events", "description": "Audit log of lifecycle changes."},
+    {"name": "metrics", "description": "Resource summary and Prometheus discovery."},
     {"name": "api-keys", "description": "API key management (admin)."},
 ]
 
@@ -101,6 +117,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await manager.start()
         stack.push_async_callback(manager.shutdown)
 
+        collector = MetricsCollector(
+            sessionmaker=sessionmaker,
+            agent=agent,
+            telemetry=lambda: sampler.telemetry,
+            interval_s=settings.metrics.interval_s,
+            scrape_timeout_s=settings.metrics.scrape_timeout_s,
+        )
+        app.state.metrics_collector = collector
+        await collector.collect_once()
+        collector.start()
+        stack.push_async_callback(collector.stop)
+
+        app.state.profile_status = {}
+        profile_task = asyncio.create_task(_probe_profiles(app, settings), name="profile-probe")
+        stack.push_async_callback(_cancel, profile_task)
+
+        housekeeper = Housekeeper(
+            sessionmaker, event_retention_days=settings.database.event_retention_days
+        )
+        housekeeper.start()
+        stack.push_async_callback(housekeeper.stop)
+
         await _log_auth_status(settings, sessionmaker)
 
         app.state.ready = True
@@ -110,6 +148,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finally:
             app.state.ready = False
             log.info("manager stopping")
+
+
+async def _probe_profiles(app: FastAPI, settings: Settings) -> None:
+    """Record each runtime profile's vLLM version without delaying startup."""
+    for name, profile in sorted(settings.runtime.profiles.items()):
+        status = await asyncio.to_thread(probe_profile, name, profile)
+        app.state.profile_status[name] = status
+        if status.error:
+            log.warning("runtime profile unusable", profile=name, error=status.error)
+        else:
+            log.info("runtime profile ready", profile=name, version=status.version)
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 async def _log_auth_status(settings: Settings, sessionmaker: Any) -> None:
@@ -145,6 +200,24 @@ def _install_openapi(app: FastAPI, settings: Settings) -> None:
         return get_redoc_html(openapi_url=schema_url, title="electric_castle API")
 
 
+def _install_prometheus(app: FastAPI, settings: Settings) -> None:
+    registry = build_registry(app)
+    app.state.metrics_registry = registry
+    deps = [Depends(require_read)] if settings.auth.metrics_require_auth else []
+
+    @app.get(
+        "/metrics",
+        tags=["metrics"],
+        name="prometheus",
+        summary="Prometheus metrics",
+        response_class=PlainTextResponse,
+        dependencies=deps,
+        openapi_extra={"x-required-scope": "read"} if deps else None,
+    )
+    async def prometheus_metrics() -> Response:
+        return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     app = FastAPI(
@@ -169,9 +242,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         instances.router,
         instances.scheduling,
         gpus.router,
+        nodes.router,
         events.router,
+        metrics.router,
         apikeys.router,
     ):
         app.include_router(router, prefix=API_PREFIX)
     _install_openapi(app, settings)
+    _install_prometheus(app, settings)
     return app

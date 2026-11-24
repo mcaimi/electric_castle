@@ -5,20 +5,22 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from electric_castle.api.auth import scoped
 from electric_castle.api.deps import ManagerDep, SessionDep
-from electric_castle.api.errors import ErrorResponse
+from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.api.routers.events import EventList, event_view
 from electric_castle.controller.manager import InstanceManager
 from electric_castle.controller.scheduler import Unschedulable
 from electric_castle.db.models import GpuReservation, Instance, InstanceRun
 from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, ReservationRepo, RunRepo
+from electric_castle.domain.metrics import InstanceMetrics
 from electric_castle.domain.specs import GpuRequest, InstanceSpec, InstanceSpecPatch
-from electric_castle.domain.status import DesiredState, InstanceStatus
+from electric_castle.domain.status import WITH_PROCESS, DesiredState, InstanceStatus
+from electric_castle.metrics.collector import MetricsCollector
 
 router = APIRouter(tags=["instances"])
 scheduling = APIRouter(prefix="/scheduling", tags=["scheduling"])
@@ -72,6 +74,10 @@ class InstanceView(BaseModel):
     placement: PlacementView | None
     run_count: int
     last_run: RunView | None
+    restart_count: int = Field(description="Automatic restarts since creation.")
+    restart_streak: int = Field(description="Restarts in the current restart window.")
+    backoff_until: datetime | None = Field(description="Next relaunch while in backoff.")
+    running_since: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -142,6 +148,10 @@ async def build_views(
                 placement=placement,
                 run_count=inst.run_count,
                 last_run=run_view(last) if last else None,
+                restart_count=inst.restart_count,
+                restart_streak=inst.restart_streak,
+                backoff_until=inst.backoff_until,
+                running_since=inst.running_since,
                 created_at=inst.created_at,
                 updated_at=inst.updated_at,
             )
@@ -302,6 +312,62 @@ async def instance_events(
     inst = await manager.resolve(session, ref)
     rows = await EventRepo(session).list_events(instance_id=inst.id, after_id=after_id, limit=limit)
     return EventList(items=[event_view(e) for e in rows])
+
+
+class LogView(BaseModel):
+    run_no: int | None = Field(description="Run the lines belong to; null before the first run.")
+    lines: list[str]
+
+
+@router.get(
+    "/instances/{ref}/logs",
+    name="logs",
+    summary="Process output of a run",
+    description="Defaults to the latest run. Logs of old runs are pruned after a while.",
+    **READ,
+    responses=NOT_FOUND,
+)
+async def instance_logs(
+    ref: RefPath,
+    session: SessionDep,
+    manager: ManagerDep,
+    tail: Annotated[int, Query(ge=1, le=10_000)] = 200,
+    run: Annotated[int | None, Query(ge=1)] = None,
+) -> LogView:
+    inst = await manager.resolve(session, ref)
+    run_no = run or inst.run_count
+    if run_no == 0:
+        return LogView(run_no=None, lines=[])
+    if run_no > inst.run_count:
+        raise ApiError(404, "run_not_found", f"instance has no run {run_no}", {"run": run_no})
+    return LogView(run_no=run_no, lines=await manager.agent.read_logs(inst.id, run_no, tail))
+
+
+@router.get(
+    "/instances/{ref}/metrics",
+    name="metrics",
+    summary="Resource and serving metrics",
+    description=(
+        "Latest measurement of the process tree (RSS, CPU, GPU memory) and of vLLM's own "
+        "metrics. Fields are null while the instance has no process."
+    ),
+    **READ,
+    responses=NOT_FOUND,
+)
+async def instance_metrics(
+    ref: RefPath, request: Request, session: SessionDep, manager: ManagerDep
+) -> InstanceMetrics:
+    inst = await manager.resolve(session, ref)
+    collector: MetricsCollector = request.app.state.metrics_collector
+    measured = collector.cache.metrics.get(inst.id)
+    if measured is not None and inst.status in WITH_PROCESS:
+        return measured
+    return InstanceMetrics(
+        instance_id=inst.id,
+        name=inst.name,
+        model=str(inst.spec.get("model", "")),
+        status=inst.status,
+    )
 
 
 class PlannedPlacement(BaseModel):

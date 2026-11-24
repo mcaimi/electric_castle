@@ -492,6 +492,100 @@
         "title": "GpuReservationView",
         "type": "object"
       },
+      "GpuSummary": {
+        "properties": {
+          "foreign_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Used by processes not managed here; null when not attributable.",
+            "title": "Foreign Memory Bytes"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "memory_reserved_ratio": {
+            "title": "Memory Reserved Ratio",
+            "type": "number"
+          },
+          "memory_total_bytes": {
+            "title": "Memory Total Bytes",
+            "type": "integer"
+          },
+          "memory_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Used Bytes"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "power_watts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Watts"
+          },
+          "temperature_celsius": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature Celsius"
+          },
+          "utilization_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utilization Ratio"
+          },
+          "uuid": {
+            "title": "Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid",
+          "index",
+          "name",
+          "memory_total_bytes",
+          "memory_used_bytes",
+          "memory_reserved_ratio",
+          "foreign_memory_bytes",
+          "utilization_ratio",
+          "power_watts",
+          "temperature_celsius"
+        ],
+        "title": "GpuSummary",
+        "type": "object"
+      },
       "GpuTelemetryView": {
         "properties": {
           "memory_total_bytes": {
@@ -563,6 +657,18 @@
             "format": "date-time",
             "title": "First Seen",
             "type": "string"
+          },
+          "foreign_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Used by processes not managed here; null when not attributable.",
+            "title": "Foreign Memory Bytes"
           },
           "index": {
             "title": "Index",
@@ -649,11 +755,67 @@
           "first_seen",
           "last_seen",
           "reserved_fraction",
+          "foreign_memory_bytes",
           "reservations",
           "telemetry",
           "processes"
         ],
         "title": "GpuView",
+        "type": "object"
+      },
+      "HealthOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "failure_threshold": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Threshold"
+          },
+          "interval_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval S"
+          },
+          "startup_timeout_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startup Timeout S"
+          },
+          "timeout_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout S"
+          }
+        },
+        "title": "HealthOverride",
         "type": "object"
       },
       "HealthStatus": {
@@ -686,9 +848,164 @@
         "title": "InstanceList",
         "type": "object"
       },
+      "InstanceMetrics": {
+        "properties": {
+          "cpu_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "User + system, whole tree.",
+            "title": "Cpu Seconds"
+          },
+          "generation_tokens_per_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Tokens Per S"
+          },
+          "gpu_memory_by_gpu": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Gpu Memory By Gpu",
+            "type": "object"
+          },
+          "gpu_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GPU memory attributed to the process tree (all GPUs).",
+            "title": "Gpu Memory Bytes"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "mean_e2e_latency_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean E2E Latency S"
+          },
+          "mean_time_to_first_token_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Time To First Token S"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pids",
+            "type": "array"
+          },
+          "prompt_tokens_per_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens Per S"
+          },
+          "rss_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rss Bytes"
+          },
+          "run_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run No"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when not measured.",
+            "title": "Sampled At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "vllm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VllmStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "instance_id",
+          "name",
+          "model",
+          "status"
+        ],
+        "title": "InstanceMetrics",
+        "type": "object"
+      },
       "InstanceSpec": {
         "additionalProperties": false,
-        "description": "A vLLM instance. Tensor parallel size equals ``gpu.count``.",
+        "description": "A vLLM instance. Tensor parallel size equals ``gpu.count``.\n\n``health`` and ``restart`` override the server-wide defaults field by field.",
         "properties": {
           "dtype": {
             "anyOf": [
@@ -719,6 +1036,16 @@
           "gpu": {
             "$ref": "#/components/schemas/GpuRequest"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "max_model_len": {
             "anyOf": [
               {
@@ -742,6 +1069,16 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "title": "Name",
             "type": "string"
+          },
+          "restart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "runtime_profile": {
             "default": "default",
@@ -823,6 +1160,16 @@
               }
             ]
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "max_model_len": {
             "anyOf": [
               {
@@ -856,6 +1203,16 @@
             ],
             "title": "Name"
           },
+          "restart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runtime_profile": {
             "anyOf": [
               {
@@ -888,6 +1245,8 @@
           "scheduled",
           "starting",
           "running",
+          "unhealthy",
+          "backoff",
           "stopping",
           "stopped",
           "failed"
@@ -897,6 +1256,19 @@
       },
       "InstanceView": {
         "properties": {
+          "backoff_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next relaunch while in backoff.",
+            "title": "Backoff Until"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -964,9 +1336,31 @@
             ],
             "title": "Port"
           },
+          "restart_count": {
+            "description": "Automatic restarts since creation.",
+            "title": "Restart Count",
+            "type": "integer"
+          },
+          "restart_streak": {
+            "description": "Restarts in the current restart window.",
+            "title": "Restart Streak",
+            "type": "integer"
+          },
           "run_count": {
             "title": "Run Count",
             "type": "integer"
+          },
+          "running_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Since"
           },
           "spec": {
             "$ref": "#/components/schemas/InstanceSpec"
@@ -1005,10 +1399,183 @@
           "placement",
           "run_count",
           "last_run",
+          "restart_count",
+          "restart_streak",
+          "backoff_until",
+          "running_since",
           "created_at",
           "updated_at"
         ],
         "title": "InstanceView",
+        "type": "object"
+      },
+      "LogView": {
+        "properties": {
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "run_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Run the lines belong to; null before the first run.",
+            "title": "Run No"
+          }
+        },
+        "required": [
+          "run_no",
+          "lines"
+        ],
+        "title": "LogView",
+        "type": "object"
+      },
+      "MetricsSummary": {
+        "properties": {
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/GpuSummary"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/InstanceMetrics"
+            },
+            "title": "Instances",
+            "type": "array"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampled At"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          }
+        },
+        "required": [
+          "node_id",
+          "sampled_at",
+          "gpus",
+          "instances",
+          "totals"
+        ],
+        "title": "MetricsSummary",
+        "type": "object"
+      },
+      "NodeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "NodeList",
+        "type": "object"
+      },
+      "NodeView": {
+        "properties": {
+          "agent_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for the node the manager runs on.",
+            "title": "Agent Url"
+          },
+          "first_seen": {
+            "format": "date-time",
+            "title": "First Seen",
+            "type": "string"
+          },
+          "gpu_count": {
+            "title": "Gpu Count",
+            "type": "integer"
+          },
+          "gpu_vendor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Vendor"
+          },
+          "hostname": {
+            "title": "Hostname",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_count": {
+            "title": "Instance Count",
+            "type": "integer"
+          },
+          "last_seen": {
+            "format": "date-time",
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileView"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hostname",
+          "status",
+          "gpu_vendor",
+          "agent_url",
+          "gpu_count",
+          "instance_count",
+          "profiles",
+          "first_seen",
+          "last_seen"
+        ],
+        "title": "NodeView",
         "type": "object"
       },
       "PlacementView": {
@@ -1108,6 +1675,54 @@
         "title": "PlannedPlacement",
         "type": "object"
       },
+      "ProfileView": {
+        "properties": {
+          "checked": {
+            "description": "False while `vllm --version` is still running.",
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "vllm_executable": {
+            "title": "Vllm Executable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "vllm_executable",
+          "checked",
+          "version",
+          "error"
+        ],
+        "title": "ProfileView",
+        "type": "object"
+      },
       "ReadinessStatus": {
         "properties": {
           "checks": {
@@ -1161,6 +1776,89 @@
           "memory_fraction"
         ],
         "title": "ReservedGpu",
+        "type": "object"
+      },
+      "RestartOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "backoff_base_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backoff Base S"
+          },
+          "backoff_max_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backoff Max S"
+          },
+          "max_restarts": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Restarts"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "always",
+                  "on-failure",
+                  "never"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "stable_reset_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stable Reset S"
+          },
+          "window_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window S"
+          }
+        },
+        "title": "RestartOverride",
         "type": "object"
       },
       "RunList": {
@@ -1273,6 +1971,193 @@
           "end_reason"
         ],
         "title": "RunView",
+        "type": "object"
+      },
+      "TargetGroup": {
+        "properties": {
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets",
+          "labels"
+        ],
+        "title": "TargetGroup",
+        "type": "object"
+      },
+      "Totals": {
+        "properties": {
+          "generation_tokens_per_s": {
+            "title": "Generation Tokens Per S",
+            "type": "number"
+          },
+          "gpu_memory_total_bytes": {
+            "title": "Gpu Memory Total Bytes",
+            "type": "integer"
+          },
+          "gpu_memory_used_bytes": {
+            "title": "Gpu Memory Used Bytes",
+            "type": "integer"
+          },
+          "instances_by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Instances By Status",
+            "type": "object"
+          },
+          "prompt_tokens_per_s": {
+            "title": "Prompt Tokens Per S",
+            "type": "number"
+          },
+          "requests_running": {
+            "title": "Requests Running",
+            "type": "number"
+          },
+          "requests_waiting": {
+            "title": "Requests Waiting",
+            "type": "number"
+          }
+        },
+        "required": [
+          "instances_by_status",
+          "gpu_memory_total_bytes",
+          "gpu_memory_used_bytes",
+          "requests_running",
+          "requests_waiting",
+          "prompt_tokens_per_s",
+          "generation_tokens_per_s"
+        ],
+        "title": "Totals",
+        "type": "object"
+      },
+      "VllmStats": {
+        "description": "Values scraped from an instance's own ``/metrics``. Absent metrics are ``None``.",
+        "properties": {
+          "e2e_request_latency_seconds_count": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "E2E Request Latency Seconds Count"
+          },
+          "e2e_request_latency_seconds_sum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "E2E Request Latency Seconds Sum"
+          },
+          "generation_tokens_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Tokens Total"
+          },
+          "kv_cache_usage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Cache Usage Ratio"
+          },
+          "prompt_tokens_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens Total"
+          },
+          "request_success_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Success Total"
+          },
+          "requests_running": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Running"
+          },
+          "requests_waiting": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Waiting"
+          },
+          "time_to_first_token_seconds_count": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Token Seconds Count"
+          },
+          "time_to_first_token_seconds_sum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Token Seconds Sum"
+          }
+        },
+        "title": "VllmStats",
         "type": "object"
       }
     },
@@ -2081,6 +2966,153 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/instances/{ref}/logs": {
+      "get": {
+        "description": "Defaults to the latest run. Logs of old runs are pruned after a while.",
+        "operationId": "instances_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tail",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Tail",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown instance"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Process output of a run",
+        "tags": [
+          "instances"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/instances/{ref}/metrics": {
+      "get": {
+        "description": "Latest measurement of the process tree (RSS, CPU, GPU memory) and of vLLM's own metrics. Fields are null while the instance has no process.",
+        "operationId": "instances_metrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceMetrics"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown instance"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Resource and serving metrics",
+        "tags": [
+          "instances"
+        ],
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/instances/{ref}/restart": {
       "post": {
         "operationId": "instances_restart",
@@ -2331,6 +3363,181 @@
         "x-required-scope": "write"
       }
     },
+    "/api/v1/metrics/summary": {
+      "get": {
+        "description": "GPU telemetry and per-instance resource and serving metrics, as JSON.",
+        "operationId": "metrics_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Node resource summary",
+        "tags": [
+          "metrics"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/nodes": {
+      "get": {
+        "operationId": "nodes_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List nodes",
+        "tags": [
+          "nodes"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/nodes/{node_id}": {
+      "get": {
+        "operationId": "nodes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown node"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a node",
+        "tags": [
+          "nodes"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/prometheus/targets": {
+      "get": {
+        "description": "Instance endpoints in Prometheus `http_sd_configs` format, for scraping each vLLM instance's own `/metrics` (full histograms).",
+        "operationId": "metrics_targets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TargetGroup"
+                  },
+                  "title": "Response Metrics Targets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Prometheus HTTP service discovery",
+        "tags": [
+          "metrics"
+        ],
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/scheduling/plan": {
       "post": {
         "description": "Where a GPU request would be placed right now. Reserves nothing.",
@@ -2410,6 +3617,37 @@
         ]
       }
     },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics_prometheus",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Prometheus metrics",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
     "/readyz": {
       "get": {
         "operationId": "system_readyz",
@@ -2470,8 +3708,16 @@
       "name": "gpus"
     },
     {
+      "description": "Nodes and their vLLM runtime profiles.",
+      "name": "nodes"
+    },
+    {
       "description": "Audit log of lifecycle changes.",
       "name": "events"
+    },
+    {
+      "description": "Resource summary and Prometheus discovery.",
+      "name": "metrics"
     },
     {
       "description": "API key management (admin).",
