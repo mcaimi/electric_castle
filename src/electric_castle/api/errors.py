@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from electric_castle.controller.errors import Conflict, InvalidRequest, ManagerError, NotFound
+
 
 class ErrorBody(BaseModel):
     code: str
@@ -33,12 +35,14 @@ class ApiError(Exception):
         code: str,
         message: str,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.details = details
+        self.headers = headers
 
 
 def _code_for_status(status_code: int) -> str:
@@ -65,7 +69,17 @@ def error_response(
 
 async def _api_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)
-    return error_response(exc.status_code, exc.code, exc.message, exc.details)
+    return error_response(exc.status_code, exc.code, exc.message, exc.details, exc.headers)
+
+
+_MANAGER_STATUS = {NotFound: 404, Conflict: 409, InvalidRequest: 422}
+
+
+async def _manager_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ManagerError)
+    status = next((s for cls, s in _MANAGER_STATUS.items() if isinstance(exc, cls)), 400)
+    details = exc.details if isinstance(exc.details, dict) else None
+    return error_response(status, exc.code, exc.message, details)
 
 
 async def _http_error_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -91,5 +105,6 @@ async def _validation_error_handler(_request: Request, exc: Exception) -> JSONRe
 
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error_handler)
+    app.add_exception_handler(ManagerError, _manager_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
