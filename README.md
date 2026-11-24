@@ -23,8 +23,16 @@ The server listens on `0.0.0.0:8800` by default.
 | `/api/v1/instances` | Create, list, update, start, stop, restart, delete vLLM instances |
 | `POST /api/v1/scheduling/plan` | Dry-run GPU placement |
 | `GET /api/v1/gpus` | GPU inventory with reservations, live telemetry and per-process memory |
+| `GET /api/v1/nodes` | Nodes with their runtime profiles and vLLM versions |
 | `GET /api/v1/events` | Lifecycle event log |
+| `GET /api/v1/metrics/summary` | GPU and instance resource and serving metrics (JSON) |
+| `GET /api/v1/instances/{ref}/metrics` | Metrics of one instance |
+| `GET /api/v1/prometheus/targets` | Prometheus `http_sd` targets for the vLLM instances |
+| `GET /metrics` | Prometheus exposition of the manager (open unless `auth.metrics_require_auth`) |
 | `/api/v1/api-keys` | API key management |
+| `GET /api/v1/openapi.json` | OpenAPI schema |
+| `GET /api/v1/docs` | Swagger UI |
+| `GET /api/v1/redoc` | ReDoc |
 
 All `/api/v1` endpoints except the docs require `Authorization: Bearer <token>`. Create the first
 admin key with the CLI:
@@ -43,9 +51,147 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ```
 
 The instance's `endpoint` field is its OpenAI-compatible base URL once `status` is `running`.
-| `GET /api/v1/openapi.json` | OpenAPI schema |
-| `GET /api/v1/docs` | Swagger UI |
-| `GET /api/v1/redoc` | ReDoc |
+
+Instances are supervised:
+- **Crashes:** crashed or wedged instances, the latter detected by `/health` checks, are restarted
+  with exponential backoff until the restart policy gives up.
+- **Startup:** only one instance starts on a GPU at a time.
+- **GPU memory:** a GPU is reused only after its memory has been released.
+- **Manager restarts:** instances keep running while the manager restarts and are picked up again.
+- **Logs:** `GET /api/v1/instances/{ref}/logs` returns the vLLM output of any recent run.
+
+## Architecture
+
+electric_castle is a single process: a FastAPI application that also runs the background tasks
+supervising vLLM. Each vLLM instance is a separate process tree that the manager starts and
+watches, and that keeps running when the manager restarts.
+
+```
+            HTTP clients, Prometheus
+                      │
+┌─────────────────────▼──────────────────────────────────────────────────┐
+│ api/          routers · bearer auth (read < write < admin) · errors    │
+├────────────────────────────────────────────────────────────────────────┤
+│ controller/   InstanceManager ── one Supervisor task per instance      │
+│               scheduler (pure) · ports · restart policy · housekeeping │
+├────────────────────────────────────────────────────────────────────────┤
+│ agent/        NodeAgent protocol ── LocalNodeAgent                     │
+├──────────────────────────────┬─────────────────────────────────────────┤
+│ gpu/   NVML · amdsmi · fake  │ runtime/   subprocess backend           │
+│        (telemetry, devices)  │            (vllm serve process trees)   │
+└──────────────────────────────┴─────────────────────────────────────────┘
+  domain/   pydantic models: specs, lifecycle, runtime, metrics (no I/O)
+  db/       SQLAlchemy async + SQLite (WAL) · Alembic migrations
+  metrics/  GPU sampler · per-instance collector · vLLM scraper · Prometheus
+```
+
+### Layers
+
+| Package | Responsibility |
+|---|---|
+| `domain` | Data models and rules without I/O: `InstanceSpec`, the lifecycle transition table, placements, runtime handles, metrics |
+| `db` | ORM models, repositories (the only code issuing queries), migrations bundled with the package |
+| `gpu` | `GpuProvider` implementations for NVIDIA (NVML), AMD (amdsmi) and a configurable fake. Device lists, telemetry, per-process GPU memory, device visibility variables |
+| `runtime` | `RuntimeBackend` and its subprocess implementation. Builds the `vllm serve` command line and a clean environment, starts, inspects, stops and finds process trees |
+| `agent` | `NodeAgent`: everything the controller needs from a node (GPUs, processes, health probes, metric scrapes, port checks), with pydantic arguments and results |
+| `controller` | Instance lifecycle: the manager facade, per-instance supervisors, GPU placement, port allocation, restart decisions, database housekeeping |
+| `metrics` | Background GPU sampling and per-instance measurement into in-memory caches, and their Prometheus exposition |
+| `api` | HTTP routers, authentication, the error format, OpenAPI |
+
+**Layering rule:** the controller never touches GPUs or processes directly. It goes through
+`NodeAgent`, and only `LocalNodeAgent` imports `gpu` and `runtime`. That separation lets the
+controller drive other nodes through an HTTP agent without redesign.
+
+### Instance lifecycle
+
+```
+PENDING ─placed─▶ SCHEDULED ─launched─▶ STARTING ─healthy─▶ RUNNING ─health checks fail─▶ UNHEALTHY
+                   ▲     │                 │                   │                            │
+                   │     │ launch failed   └───────────────────┴──── process gone ──────────┘
+                   │     ▼                                     │     (exit, startup timeout,
+                   │   FAILED ◀────────── give up ─────────────┤      killed when unhealthy)
+                   │                                           │
+                   └── relaunch ── BACKOFF ◀── retry later ────┘
+
+stop:   PENDING, SCHEDULED, BACKOFF ─▶ STOPPED
+        STARTING, RUNNING, UNHEALTHY ─▶ STOPPING ─▶ STOPPED
+start:  STOPPED, FAILED ─▶ PENDING
+```
+
+- **Desired vs actual state.** API calls only record *intent* (`desired_state`: running or
+  stopped) or a request (start, restart), then wake the instance's supervisor.
+- **One writer of `status`.** The supervisor is an asyncio task per instance. It compares intent
+  with reality and applies one transition at a time. Each transition is checked against the
+  transition table and stored together with an event row in one transaction.
+- **Failures.** Process exits, startup timeouts, failed health checks, and processes that died
+  while the manager was down all go through the restart policy. The policy either backs off
+  (keeping GPUs and port) or gives up (FAILED, releasing the GPUs). It uses exponential backoff
+  with jitter, a maximum number of restarts per window, and a reset after a stable run.
+- **Restart and spec changes.** A restart, or a spec update of an active instance, stops it and
+  starts it again, so it is placed again.
+
+### GPU placement
+
+- **Two modes.**
+  - `fraction` packs several instances on a GPU, each with a fixed share of its memory, passed as
+    `--gpu-memory-utilization`.
+  - `whole` gives instances dedicated GPUs. `count > 1` means tensor parallelism.
+- **Capacity.** Capacity comes from reservations in the database, minus configurable headroom and
+  a per-instance overhead for memory vLLM does not budget. The GPU's observed free memory is a
+  second check, against processes the manager does not own.
+- **Choice of GPUs.** Fraction placements pick the fullest GPU that still fits (best fit), keeping
+  whole GPUs free. Tensor-parallel ranks use GPUs of the same size or model.
+- **Startup gate.** Only one instance starts per GPU at a time, because vLLM sizes its memory pool
+  from the free memory it sees at startup. Node-wide, at most `max_concurrent_starts` instances
+  start at once.
+- **Release.** Reservations are released, and relaunches happen, only after the GPU driver no
+  longer lists the old processes.
+
+### Process supervision
+
+- **Session per instance.** Each run is started in its own session and process group, with output
+  appended to a per-run log file. It survives a manager restart and can be signalled as a whole.
+- **Clean environment.** The environment is built from an allowlist, the runtime profile's
+  variables, the instance's variables and GPU visibility variables. The manager's own virtualenv
+  never leaks into vLLM's.
+- **Identity.** Every process carries marker variables, including a random token unique to each
+  launch. A stored handle matches a live process only if PID, start time and token all match,
+  which guards against PID reuse.
+- **Stop.** A stop sends SIGTERM to the group, waits for the grace period, then SIGKILL, and
+  finally kills any process carrying the launch token that escaped the group.
+- **Log size.** Logs are capped at `log_max_bytes`; older output moves to `run-N.log.1`.
+
+### Startup reconciliation
+
+Before any supervisor runs, a starting manager compares the database with reality:
+
+1. Instances placed on GPUs that are no longer present fail.
+2. Instances whose process died while the manager was down go through their restart policy.
+   Live processes simply continue.
+3. Marked processes that no instance claims are handled by `orphan_policy` (`kill`, `adopt` or
+   `ignore`). `adopt` recovers a launch the previous manager made but never recorded.
+
+### Metrics
+
+- **Background measurement.** A GPU sampler and a per-instance collector run in the background.
+  The collector measures process trees (RSS, CPU, GPU memory) and scrapes each vLLM's
+  `/metrics`; metric names are mapped across vLLM releases. Results go to in-memory caches.
+- **JSON.** `GET /api/v1/metrics/summary` and `GET /api/v1/instances/{ref}/metrics` serve the
+  caches as JSON.
+- **Prometheus.** `GET /metrics` exposes them, plus HTTP request metrics. Neither ever waits on
+  the database or a GPU library.
+- **Discovery.** `GET /api/v1/prometheus/targets` lists the instances in `http_sd` format, so
+  Prometheus can scrape vLLM's full histograms directly.
+
+### Persistence and security
+
+- **State.** All state lives in one SQLite database in WAL mode: nodes, GPUs, instances,
+  reservations, runs, events and API keys. Migrations are applied at startup.
+- **One worker.** The server runs as a single process, because supervisors live in it.
+- **API keys.** Tokens look like `ec_<prefix>_<secret>`. Only a SHA-256 of the secret is stored,
+  and lookup is by prefix.
+- **Scopes.** `read`, `write` and `admin`; each includes the ones below it. Every protected
+  operation documents its scope in the OpenAPI schema (`x-required-scope`).
 
 ## Configuration
 
@@ -66,6 +212,7 @@ level = "info"        # debug | info | warning | error
 format = "json"       # json | console
 
 [database]
+event_retention_days = 30
 url = ""              # default: SQLite file in data_dir
 auto_migrate = true   # apply migrations at startup
 
@@ -79,18 +226,41 @@ fake_devices = [{ name = "Fake GPU 80GB", memory_gib = 80 }]
 enabled = true
 bootstrap_keys = []   # optional tokens with admin scope, format ec_<8 hex>_<secret>
 
+[metrics]
+interval_s = 5
+scrape_timeout_s = 2
+
 [ports]               # instance endpoint ports
 range_start = 8100
 range_end = 8199
 
-[health]
+[health]               # defaults; instances can override any field
 startup_timeout_s = 900
+interval_s = 10
 timeout_s = 5
+failure_threshold = 3
+
+[restart]              # defaults; instances can override any field
+policy = "always"      # always | on-failure | never
+backoff_base_s = 5
+backoff_max_s = 300
+max_restarts = 5       # within window_s, then the instance fails
+window_s = 600
+stable_reset_s = 600
 
 [runtime]
 instance_bind_host = "127.0.0.1"
 stop_grace_s = 30
 log_retention_runs = 5
+orphan_policy = "kill"          # kill | adopt | ignore: unclaimed instance processes at startup
+gpu_release_timeout_s = 30
+log_max_bytes = 104857600       # per run log; older output moves to <log>.1
+
+[supervision]                   # node-wide protection against mass failures
+max_concurrent_starts = 4
+storm_restarts = 20             # automatic restarts within storm_window_s ...
+storm_window_s = 300
+storm_backoff_s = 300           # ... delay further restarts to at least this
 
 [runtime.profiles.default]       # one entry per vLLM installation
 vllm_executable = "/opt/vllm/.venv/bin/vllm"
@@ -142,3 +312,13 @@ uv run pytest
 
 The OpenAPI schema is pinned by `tests/api/openapi_snapshot.json`. After an intended API change,
 regenerate it with `UPDATE_SNAPSHOTS=1 uv run pytest tests/api/test_openapi_snapshot.py`.
+
+Without GPUs, use `[gpu] provider = "fake"` and a runtime profile pointing at a wrapper around
+`tests/fixtures/fake_vllm.py`, a stand-in for `vllm serve`.
+
+Smoke tests for a real GPU host are deselected by default:
+
+```bash
+ELECTRIC_CASTLE_HW_VLLM=/opt/vllm/.venv/bin/vllm \
+uv run --extra nvidia pytest -m gpu tests/hardware -v      # or --extra amd
+```
