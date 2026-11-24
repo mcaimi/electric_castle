@@ -20,8 +20,29 @@ The server listens on `0.0.0.0:8800` by default.
 |---|---|
 | `GET /healthz` | Liveness |
 | `GET /readyz` | Readiness (startup finished, database reachable) |
-| `GET /api/v1/gpus` | GPU inventory with live telemetry and per-process memory |
-| `GET /api/v1/gpus/{uuid}` | A single GPU |
+| `/api/v1/instances` | Create, list, update, start, stop, restart, delete vLLM instances |
+| `POST /api/v1/scheduling/plan` | Dry-run GPU placement |
+| `GET /api/v1/gpus` | GPU inventory with reservations, live telemetry and per-process memory |
+| `GET /api/v1/events` | Lifecycle event log |
+| `/api/v1/api-keys` | API key management |
+
+All `/api/v1` endpoints except the docs require `Authorization: Bearer <token>`. Create the first
+admin key with the CLI:
+
+```bash
+uv run electric-castle apikey create --name admin --scope admin
+```
+
+Then create an instance. A fraction-mode request shares a GPU; `"mode": "whole"` with
+`"count": N` gives N dedicated GPUs with tensor parallelism:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "qwen", "model": "Qwen/Qwen2.5-0.5B-Instruct", "gpu": {"memory_fraction": 0.3}}' \
+  http://localhost:8800/api/v1/instances
+```
+
+The instance's `endpoint` field is its OpenAI-compatible base URL once `status` is `running`.
 | `GET /api/v1/openapi.json` | OpenAPI schema |
 | `GET /api/v1/docs` | Swagger UI |
 | `GET /api/v1/redoc` | ReDoc |
@@ -54,6 +75,18 @@ sample_interval_s = 5
 amd_visibility = "hip"  # hip | rocr
 fake_devices = [{ name = "Fake GPU 80GB", memory_gib = 80 }]
 
+[auth]
+enabled = true
+bootstrap_keys = []   # optional tokens with admin scope, format ec_<8 hex>_<secret>
+
+[ports]               # instance endpoint ports
+range_start = 8100
+range_end = 8199
+
+[health]
+startup_timeout_s = 900
+timeout_s = 5
+
 [runtime]
 instance_bind_host = "127.0.0.1"
 stop_grace_s = 30
@@ -79,6 +112,9 @@ uv run electric-castle db upgrade [REVISION]
 uv run electric-castle db current
 uv run electric-castle gpus [--json]
 uv run electric-castle profiles [--json]
+uv run electric-castle apikey create --name NAME --scope read|write|admin
+uv run electric-castle apikey list
+uv run electric-castle apikey revoke ID_OR_PREFIX
 uv run electric-castle openapi [-o openapi.json]
 uv run electric-castle version
 ```
