@@ -74,3 +74,36 @@ class ProcessUsage(BaseModel):
     pids: list[int]
     rss_bytes: int
     cpu_seconds: float
+
+
+class Placement(BaseModel):
+    """GPUs chosen for an instance. ``gpu_uuids`` are ordered by device index."""
+
+    model_config = ConfigDict(frozen=True)
+
+    gpu_uuids: list[str] = Field(min_length=1)
+    memory_fraction: float = Field(gt=0, le=1, description="--gpu-memory-utilization per GPU.")
+    exclusive: bool
+    tensor_parallel_size: int = Field(ge=1)
+
+
+class LaunchRequest(BaseModel):
+    """Everything a node agent needs to start one run of an instance."""
+
+    instance_id: str = Field(pattern=INSTANCE_ID_PATTERN)
+    run_no: int = Field(ge=1)
+    port: int
+    profile: str
+    model: str
+    served_model_name: str | None = None
+    max_model_len: int | None = None
+    dtype: str | None = None
+    extra_args: list[str] = Field(default_factory=list)
+    extra_env: dict[str, str] = Field(default_factory=dict)
+    placement: Placement
+
+
+class HealthResult(BaseModel):
+    ok: bool
+    status_code: int | None = None
+    error: str | None = None
