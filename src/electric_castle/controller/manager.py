@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -28,12 +29,36 @@ from electric_castle.controller.supervisor import Supervisor
 from electric_castle.db.models import Instance
 from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, ReservationRepo
 from electric_castle.domain.gpu import GpuDevice
-from electric_castle.domain.runtime import Placement
-from electric_castle.domain.specs import GpuRequest, InstanceSpec, InstanceSpecPatch
-from electric_castle.domain.status import TERMINAL, DesiredState, InstanceStatus
+from electric_castle.domain.runtime import Placement, RuntimeHandle
+from electric_castle.domain.specs import (
+    GpuRequest,
+    HealthPolicy,
+    InstanceSpec,
+    InstanceSpecPatch,
+    RestartPolicy,
+    merge_health,
+    merge_restart,
+)
+from electric_castle.domain.status import (
+    RESERVING,
+    TERMINAL,
+    DesiredState,
+    InstanceStatus,
+)
 from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
 log = structlog.get_logger(__name__)
+
+
+@dataclass
+class ManagerStats:
+    """Counters exported as Prometheus metrics."""
+
+    health_check_failures: int = 0
+    unschedulable: int = 0
+    launch_failures: int = 0
+    automatic_restarts: int = 0
+    log_trims: int = 0
 
 
 @dataclass
@@ -41,8 +66,16 @@ class ManagerConfig:
     runtime_backend: str = "subprocess"
     port_range: tuple[int, int] = (8100, 8199)
     stop_grace_s: float = 30.0
-    startup_timeout_s: float = 900.0
-    health_timeout_s: float = 5.0
+    health: HealthPolicy = field(default_factory=HealthPolicy)
+    restart: RestartPolicy = field(default_factory=RestartPolicy)
+    gpu_release_timeout_s: float = 30.0
+    orphan_policy: str = "kill"
+    log_max_bytes: int = 100 * 1024 * 1024
+    log_check_interval_s: float = 10.0
+    max_concurrent_starts: int = 4
+    storm_restarts: int = 20
+    storm_window_s: float = 300.0
+    storm_backoff_s: float = 300.0
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
     tick_s: float = 1.0
     idle_s: float = 30.0
@@ -56,8 +89,15 @@ class ManagerConfig:
             runtime_backend=settings.runtime.backend,
             port_range=(settings.ports.range_start, settings.ports.range_end),
             stop_grace_s=settings.runtime.stop_grace_s,
-            startup_timeout_s=settings.health.startup_timeout_s,
-            health_timeout_s=settings.health.timeout_s,
+            health=settings.health,
+            restart=settings.restart,
+            gpu_release_timeout_s=settings.runtime.gpu_release_timeout_s,
+            orphan_policy=settings.runtime.orphan_policy,
+            log_max_bytes=settings.runtime.log_max_bytes,
+            max_concurrent_starts=settings.supervision.max_concurrent_starts,
+            storm_restarts=settings.supervision.storm_restarts,
+            storm_window_s=settings.supervision.storm_window_s,
+            storm_backoff_s=settings.supervision.storm_backoff_s,
             scheduling=SchedulingConfig(
                 headroom_fraction=gpu.headroom_fraction,
                 per_instance_overhead_mib=gpu.per_instance_overhead_mib,
@@ -76,23 +116,170 @@ class InstanceManager:
         telemetry: Callable[[], GpuTelemetry],
         config: ManagerConfig,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        rng: random.Random | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.agent = agent
         self.telemetry = telemetry
         self.config = config
         self.now = clock
+        self.rng = rng or random.Random()
         self.scheduler_lock = asyncio.Lock()
         self.supervisors: dict[str, Supervisor] = {}
+        self.stats = ManagerStats()
+        self.restart_storm = False
+        self._restart_times: deque[float] = deque()
+        self._gates: dict[str, str] = {}  # GPU uuid -> instance currently starting on it
 
     # -- lifecycle --------------------------------------------------------------------------
 
     async def start(self) -> None:
+        """Reconcile the database with reality, then start one supervisor per instance."""
         async with self.sessionmaker() as session:
             ids = await InstanceRepo(session).ids()
         for instance_id in ids:
-            self._spawn(instance_id)
+            self.supervisors[instance_id] = Supervisor(self, instance_id)
+        await self._fail_instances_on_missing_gpus()
+        for supervisor in list(self.supervisors.values()):
+            try:
+                await supervisor.recover()
+            except Exception:
+                log.exception("recovery failed", instance_id=supervisor.id)
+        await self._handle_orphans()
+        for supervisor in self.supervisors.values():
+            supervisor.start()
         log.info("instance supervisors started", count=len(ids))
+
+    async def _fail_instances_on_missing_gpus(self) -> None:
+        async with self.sessionmaker() as session:
+            present = {g.uuid for g in await GpuRepo(session).list_all() if g.present}
+            affected: dict[str, list[str]] = defaultdict(list)
+            for inst in await InstanceRepo(session).list_all():
+                if inst.status not in RESERVING or inst.status == InstanceStatus.STOPPING:
+                    continue
+                for r in await ReservationRepo(session).for_instance(inst.id):
+                    if r.gpu_uuid not in present:
+                        affected[inst.id].append(r.gpu_uuid)
+        for instance_id, missing in affected.items():
+            log.warning("instance placed on missing GPUs", instance_id=instance_id, gpus=missing)
+            await self.supervisors[instance_id].gpu_lost(sorted(missing))
+
+    async def _handle_orphans(self) -> None:
+        """Deal with marked processes that no instance claims, per ``orphan_policy``."""
+        handles = await self.agent.discover()
+        async with self.sessionmaker() as session:
+            instances = {i.id: i for i in await InstanceRepo(session).list_all()}
+        claimed = {i.runtime_handle["launch_token"] for i in instances.values() if i.runtime_handle}
+        policy = self.config.orphan_policy
+        for handle in handles:
+            if handle.launch_token in claimed:
+                continue
+            inst = instances.get(handle.instance_id)
+            if policy == "ignore":
+                await self._orphan_event("orphan.ignored", handle, "left running")
+                log.warning(
+                    "orphan process left running", pid=handle.pid, instance_id=inst and inst.id
+                )
+                continue
+            if (
+                policy == "adopt"
+                and inst is not None
+                and self._adoptable(inst, handle)
+                and await self.supervisors[inst.id].adopt(handle)
+            ):
+                await self._orphan_event("orphan.adopted", handle, "launch recovered")
+                log.info("orphan adopted", pid=handle.pid, instance_id=inst.id)
+                continue
+            info = await self.agent.stop(handle, min(self.config.stop_grace_s, 10.0))
+            await self._orphan_event(
+                "orphan.killed", handle, "not claimed by any instance", forced=info.forced
+            )
+            log.warning("orphan process killed", pid=handle.pid, instance_id=handle.instance_id)
+
+    @staticmethod
+    def _adoptable(inst: Instance, handle: RuntimeHandle) -> bool:
+        """Only the launch the manager crashed before recording: same run, same port."""
+        argv = handle.argv
+        port_ok = any(
+            a == "--port" and i + 1 < len(argv) and argv[i + 1] == str(inst.port)
+            for i, a in enumerate(argv)
+        )
+        return (
+            inst.status == InstanceStatus.SCHEDULED
+            and inst.desired_state == DesiredState.RUNNING
+            and inst.runtime_handle is None
+            and handle.run_no == inst.run_count + 1
+            and port_ok
+        )
+
+    async def _orphan_event(
+        self, kind: str, handle: RuntimeHandle, message: str, **data: object
+    ) -> None:
+        async with self.sessionmaker.begin() as session:
+            EventRepo(session).add(
+                self.now(),
+                kind,
+                instance_id=handle.instance_id,
+                message=message,
+                data={"pid": handle.pid, "run_no": handle.run_no, **data},
+            )
+
+    # -- per-GPU startup gate -----------------------------------------------------------------
+
+    def try_gate(
+        self, instance_id: str, gpu_uuids: list[str], *, force: bool = False
+    ) -> str | None:
+        """Claim the startup gate on ``gpu_uuids``; return why not, or ``None`` when claimed.
+
+        One instance may start per GPU, and at most ``max_concurrent_starts`` per node.
+        """
+        if not force:
+            blockers = [g for g in gpu_uuids if self._gates.get(g, instance_id) != instance_id]
+            if blockers:
+                return f"waiting for another instance to finish starting on {', '.join(blockers)}"
+            starting = set(self._gates.values()) - {instance_id}
+            limit = self.config.max_concurrent_starts
+            if instance_id not in self._gates.values() and len(starting) >= limit:
+                return f"waiting: {len(starting)} instance(s) already starting (node limit {limit})"
+        for g in gpu_uuids:
+            self._gates.setdefault(g, instance_id)
+        return None
+
+    def note_automatic_restart(self) -> tuple[bool, bool]:
+        """Record a restart decision; return ``(storm active, storm just started)``.
+
+        A storm is ``storm_restarts`` automatic restarts on this node within ``storm_window_s``,
+        typically a driver or host problem rather than a broken instance.
+        """
+        self.stats.automatic_restarts += 1
+        now = time.monotonic()
+        self._restart_times.append(now)
+        while self._restart_times and now - self._restart_times[0] > self.config.storm_window_s:
+            self._restart_times.popleft()
+        was_active = self.restart_storm
+        self.restart_storm = len(self._restart_times) >= self.config.storm_restarts
+        if self.restart_storm and not was_active:
+            log.warning(
+                "restart storm: delaying automatic restarts",
+                restarts=len(self._restart_times),
+                window_s=self.config.storm_window_s,
+            )
+        return self.restart_storm, self.restart_storm and not was_active
+
+    def release_gate(self, instance_id: str) -> None:
+        held = [g for g, owner in self._gates.items() if owner == instance_id]
+        for g in held:
+            del self._gates[g]
+        if held:
+            for supervisor in self.supervisors.values():
+                if supervisor.id != instance_id:
+                    supervisor.wake()
+
+    def policies(self, spec: InstanceSpec) -> tuple[HealthPolicy, RestartPolicy]:
+        return (
+            merge_health(self.config.health, spec.health),
+            merge_restart(self.config.restart, spec.restart),
+        )
 
     async def shutdown(self) -> None:
         """Stop supervising. Instances keep running and are picked up by the next manager."""
@@ -245,6 +432,8 @@ class InstanceManager:
                 InstanceStatus.SCHEDULED,
                 InstanceStatus.STARTING,
                 InstanceStatus.RUNNING,
+                InstanceStatus.UNHEALTHY,
+                InstanceStatus.BACKOFF,
             )
         if needs_restart:
             self._supervisor(inst.id).request_restart()

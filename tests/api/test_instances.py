@@ -134,10 +134,15 @@ async def test_unschedulable_waits_for_capacity(client: httpx.AsyncClient) -> No
 async def test_crash_marks_failed_and_start_recovers(client: httpx.AsyncClient) -> None:
     await client.post(
         "/api/v1/instances",
-        json=spec("crashy", extra_args=["--fake-crash-after", "0.3", "--fake-exit-code", "9"]),
+        json=spec(
+            "crashy",
+            extra_args=["--fake-crash-after", "0.3", "--fake-exit-code", "9"],
+            restart={"policy": "never"},
+        ),
     )
     body = await wait_status(client, "crashy", "failed")
     assert body["status_reason"] == "process exited with code 9"
+    assert body["restart_count"] == 0
     assert body["placement"] is None
     assert body["last_run"]["end_reason"] == "exited"
     assert body["last_run"]["exit_code"] == 9
@@ -150,10 +155,15 @@ async def test_crash_marks_failed_and_start_recovers(client: httpx.AsyncClient) 
     assert body["run_count"] == 2
 
 
-async def test_startup_timeout(client: httpx.AsyncClient, running_app: FastAPI) -> None:
-    running_app.state.manager.config.startup_timeout_s = 0.5
+async def test_startup_timeout(client: httpx.AsyncClient) -> None:
     await client.post(
-        "/api/v1/instances", json=spec("slow", extra_args=["--fake-startup-delay", "30"])
+        "/api/v1/instances",
+        json=spec(
+            "slow",
+            extra_args=["--fake-startup-delay", "30"],
+            health={"startup_timeout_s": 0.5},
+            restart={"policy": "never"},
+        ),
     )
     body = await wait_status(client, "slow", "failed")
     assert body["status_reason"] == "not healthy within 0.5s"

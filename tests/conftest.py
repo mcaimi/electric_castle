@@ -76,6 +76,7 @@ def settings(tmp_path: Path, fake_vllm_executable: Path) -> Settings:
         health={"startup_timeout_s": 10, "timeout_s": 1},
         runtime={
             "stop_grace_s": 5,
+            "gpu_release_timeout_s": 2,
             "profiles": {"default": {"vllm_executable": str(fake_vllm_executable)}},
         },
     )
