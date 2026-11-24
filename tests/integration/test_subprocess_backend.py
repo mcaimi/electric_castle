@@ -47,7 +47,7 @@ async def test_inspect_and_graceful_stop(backend: SubprocessBackend, launch: Lau
     assert info.escaped_pids == []
     assert pids_alive([handle.pid]) == []
 
-    lines = await backend.read_logs(handle, tail=50)
+    lines = await backend.read_logs(handle.instance_id, handle.run_no, tail=50)
     assert lines[0].startswith("==> run 1 starting at")
     assert any("serving model=test/model" in line for line in lines)
     assert lines[-1].endswith("stopped")

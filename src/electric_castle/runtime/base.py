@@ -38,4 +38,9 @@ class RuntimeBackend(ABC):
     async def usage(self, handle: RuntimeHandle) -> ProcessUsage: ...
 
     @abstractmethod
-    async def read_logs(self, handle: RuntimeHandle, tail: int) -> list[str]: ...
+    async def trim_logs(self, instance_id: str, run_no: int, max_bytes: int) -> bool:
+        """Cap a run's log size; return whether it was trimmed."""
+
+    @abstractmethod
+    async def read_logs(self, instance_id: str, run_no: int, tail: int) -> list[str]:
+        """Last ``tail`` lines of a run's log; empty when the log no longer exists."""

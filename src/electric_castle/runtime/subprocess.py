@@ -11,6 +11,7 @@ import contextlib
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import time
@@ -37,7 +38,8 @@ log = structlog.get_logger(__name__)
 
 POLL_INTERVAL_S = 0.05
 KILL_WAIT_S = 5.0
-_LOG_NAME_RE = re.compile(r"^run-(\d+)\.log$")
+_LOG_NAME_RE = re.compile(r"^run-(\d+)\.log(\.1)?$")
+ROTATED_SUFFIX = ".1"
 
 
 class SubprocessBackend(RuntimeBackend):
@@ -108,18 +110,43 @@ class SubprocessBackend(RuntimeBackend):
         )
 
     def _prune_logs(self, instance_id: str, keep_run: int) -> None:
-        runs = []
+        """Keep the logs (current and rotated part) of the newest ``log_retention_runs`` runs."""
+        by_run: dict[int, list[Path]] = {}
         for path in (self.instances_dir / instance_id).iterdir():
             if m := _LOG_NAME_RE.match(path.name):
-                runs.append((int(m.group(1)), path))
-        runs.sort()
-        excess = len(runs) - self.log_retention_runs
-        for run_no, path in runs:
-            if excess <= 0:
-                break
-            if run_no != keep_run:
+                by_run.setdefault(int(m.group(1)), []).append(path)
+        old = sorted(r for r in by_run if r != keep_run)
+        excess = len(by_run) - self.log_retention_runs
+        for run_no in old[: max(excess, 0)]:
+            for path in by_run[run_no]:
                 path.unlink(missing_ok=True)
-                excess -= 1
+
+    async def trim_logs(self, instance_id: str, run_no: int, max_bytes: int) -> bool:
+        return await asyncio.to_thread(
+            self._trim_log, self.log_path(instance_id, run_no), max_bytes
+        )
+
+    @staticmethod
+    def _trim_log(path: Path, max_bytes: int) -> bool:
+        """Copy an oversized log to ``<log>.1`` and truncate it in place.
+
+        The child keeps writing through its own descriptor, opened with ``O_APPEND``, so after the
+        truncation its writes land at the new end of the file instead of leaving a hole. Lines
+        written between the copy and the truncation are lost; that window is tiny.
+        """
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            return False
+        if size <= max_bytes:
+            return False
+        shutil.copyfile(path, path.with_name(path.name + ROTATED_SUFFIX))
+        with path.open("r+b") as f:
+            f.truncate(0)
+        with path.open("ab") as f:
+            stamp = datetime.now(UTC).isoformat()
+            f.write(f"==> log truncated at {stamp}; earlier output in {path.name}.1\n".encode())
+        return True
 
     # -- inspect ----------------------------------------------------------------------------
 
@@ -288,8 +315,17 @@ class SubprocessBackend(RuntimeBackend):
                 continue
         return ProcessUsage(pids=sorted(pids), rss_bytes=rss, cpu_seconds=round(cpu, 3))
 
-    async def read_logs(self, handle: RuntimeHandle, tail: int) -> list[str]:
-        return await asyncio.to_thread(tail_lines, Path(handle.log_path), tail)
+    async def read_logs(self, instance_id: str, run_no: int, tail: int) -> list[str]:
+        return await asyncio.to_thread(self._read_logs, self.log_path(instance_id, run_no), tail)
+
+    @staticmethod
+    def _read_logs(path: Path, tail: int) -> list[str]:
+        """Tail of the log, continuing into the rotated part when the current one is short."""
+        lines = tail_lines(path, tail)
+        if len(lines) < tail:
+            rotated = path.with_name(path.name + ROTATED_SUFFIX)
+            lines = tail_lines(rotated, tail - len(lines)) + lines
+        return lines
 
 
 def _reap_child(child: subprocess.Popen[bytes]) -> int | None:
