@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from electric_castle.agent.local import LocalNodeAgent
+from electric_castle.config import RuntimeSettings
 from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, NodeInventory
 from electric_castle.gpu.fake import GIB, FakeProvider
 from electric_castle.metrics.gpu_sampler import GpuSampler
+from electric_castle.runtime.subprocess import SubprocessBackend
 
 
 def _agent() -> tuple[LocalNodeAgent, FakeProvider]:
     fake = FakeProvider([("A", 80), ("B", 80)])
     fake.init()
-    return LocalNodeAgent("n1", fake), fake
+    backend = SubprocessBackend(Path("/nonexistent"))
+    return LocalNodeAgent("n1", fake, backend, RuntimeSettings()), fake
 
 
 async def test_sample_once_groups_processes_by_gpu() -> None:
@@ -46,7 +50,7 @@ async def test_failure_keeps_previous_telemetry() -> None:
     await sampler.sample_once()
     before = sampler.telemetry.samples
 
-    sampler.agent = _FailingAgent()
+    sampler.agent = _FailingAgent()  # type: ignore[assignment]
     await sampler.sample_once()
     assert sampler.telemetry.samples == before
     assert sampler.telemetry.last_error == "driver went away"
