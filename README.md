@@ -323,6 +323,15 @@ ELECTRIC_CASTLE_HW_VLLM=/opt/vllm/.venv/bin/vllm \
 uv run --extra nvidia pytest -m gpu tests/hardware -v      # or --extra amd
 ```
 
+## Apple Silicon Devices
+
+Install `vllm-metal` as a backend:
+
+```bash
+brew tap vllm-project/vllm-metal https://github.com/vllm-project/vllm-metal
+brew install vllm-project/vllm-metal/vllm-metal
+```
+
 ## License
 
 This project is released under the GPLv3 License
