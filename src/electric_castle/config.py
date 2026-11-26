@@ -20,6 +20,7 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+from electric_castle.domain.gpu import GpuVendor
 from electric_castle.domain.specs import HealthPolicy, RestartPolicy, reserved_env_keys
 from electric_castle.security import TOKEN_RE
 
@@ -65,7 +66,7 @@ class FakeDeviceSettings(BaseModel):
 class GpuSettings(BaseModel):
     model_config = {"extra": "forbid"}
 
-    provider: Literal["auto", "nvidia", "amd", "fake"] = "auto"
+    provider: Literal["auto", "apple", "nvidia", "amd", "fake"] = "auto"
     sample_interval_s: float = Field(default=5.0, gt=0)
     amd_visibility: Literal["hip", "rocr"] = "hip"
     fake_devices: list[FakeDeviceSettings] = Field(
@@ -136,6 +137,7 @@ class RuntimeProfile(BaseModel):
 
     vllm_executable: Path
     env: dict[str, str] = Field(default_factory=dict)
+    backend: GpuVendor = "auto"
 
     @field_validator("vllm_executable")
     @classmethod
