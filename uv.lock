@@ -300,7 +300,6 @@ name = "electric-castle"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "actop" },
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "fastapi" },
@@ -309,7 +308,6 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "pyobjc-framework-metal" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
     { name = "typer" },
@@ -343,7 +341,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "actop", specifier = ">=1.9.12" },
     { name = "actop", marker = "sys_platform == 'darwin' and extra == 'apple'", specifier = ">=1.9.12" },
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "alembic", specifier = ">=1.20.1" },
@@ -355,7 +352,6 @@ requires-dist = [
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pyobjc-framework-metal", specifier = ">=13.1" },
     { name = "pyobjc-framework-metal", marker = "sys_platform == 'darwin' and extra == 'apple'", specifier = ">=13.1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
     { name = "structlog", specifier = ">=26.1.0" },
