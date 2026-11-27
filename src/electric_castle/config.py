@@ -20,7 +20,6 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-from electric_castle.domain.gpu import GpuVendor
 from electric_castle.domain.specs import HealthPolicy, RestartPolicy, reserved_env_keys
 from electric_castle.security import TOKEN_RE
 
@@ -137,7 +136,6 @@ class RuntimeProfile(BaseModel):
 
     vllm_executable: Path
     env: dict[str, str] = Field(default_factory=dict)
-    backend: GpuVendor = "auto"
 
     @field_validator("vllm_executable")
     @classmethod

@@ -6,10 +6,10 @@ import structlog
 
 from electric_castle.config import GpuSettings
 from electric_castle.gpu.amd import AmdSmiProvider
+from electric_castle.gpu.apple import AppleProvider
 from electric_castle.gpu.base import GpuProvider, GpuProviderError, NoGpuProvider
 from electric_castle.gpu.fake import FakeProvider
 from electric_castle.gpu.nvml import NvmlProvider
-from electric_castle.gpu.apple import AppleProvider
 
 log = structlog.get_logger(__name__)
 
