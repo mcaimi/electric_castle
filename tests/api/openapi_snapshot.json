@@ -450,6 +450,7 @@
                 "enum": [
                   "nvidia",
                   "amd",
+                  "apple",
                   "fake"
                 ],
                 "type": "string"
