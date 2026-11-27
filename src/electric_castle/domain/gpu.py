@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-GpuVendor = Literal["nvidia", "amd", "fake"]
+GpuVendor = Literal["nvidia", "amd", "apple", "fake"]
 
 
 class GpuDevice(BaseModel):

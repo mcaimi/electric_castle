@@ -9,6 +9,7 @@ from electric_castle.gpu.amd import AmdSmiProvider
 from electric_castle.gpu.base import GpuProvider, GpuProviderError, NoGpuProvider
 from electric_castle.gpu.fake import FakeProvider
 from electric_castle.gpu.nvml import NvmlProvider
+from electric_castle.gpu.apple import AppleProvider
 
 log = structlog.get_logger(__name__)
 
@@ -18,6 +19,8 @@ def create_provider(settings: GpuSettings) -> GpuProvider:
 
     Explicit vendors fail loudly. ``auto`` tries NVIDIA, then AMD, and falls back to a provider
     with no devices; it never selects the fake provider.
+
+    On Apple Silicon, the provider needs to be specifically selected. it is not autoprobed.
     """
     match settings.provider:
         case "fake":
@@ -32,6 +35,10 @@ def create_provider(settings: GpuSettings) -> GpuProvider:
             amd = AmdSmiProvider(settings.amd_visibility)
             amd.init()
             return amd
+        case "apple":
+            apple = AppleProvider()
+            apple.init()
+            return apple
         case "auto":
             candidates: list[GpuProvider] = [
                 NvmlProvider(),
