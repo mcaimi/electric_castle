@@ -22,7 +22,8 @@ The server listens on `0.0.0.0:8800` by default.
 | `GET /readyz` | Readiness (startup finished, database reachable) |
 | `/api/v1/instances` | Create, list, update, start, stop, restart, delete vLLM instances |
 | `POST /api/v1/scheduling/plan` | Dry-run GPU placement |
-| `GET /api/v1/gpus` | GPU inventory with reservations, live telemetry and per-process memory |
+| `GET /api/v1/gpus` | GPU and MIG slice inventory with reservations, live telemetry and per-process memory |
+| `POST /api/v1/gpus/rescan` | Re-enumerate devices, for example after changing a MIG layout |
 | `GET /api/v1/nodes` | Nodes with their runtime profiles and vLLM versions |
 | `GET /api/v1/events` | Lifecycle event log |
 | `GET /api/v1/metrics/summary` | GPU and instance resource and serving metrics (JSON) |
@@ -219,6 +220,7 @@ auto_migrate = true   # apply migrations at startup
 [gpu]
 provider = "auto"     # auto | nvidia | amd | fake
 sample_interval_s = 5
+inventory_resync_s = 60 # re-enumerate devices periodically; 0 disables
 amd_visibility = "hip"  # hip | rocr
 fake_devices = [{ name = "Fake GPU 80GB", memory_gib = 80 }]
 
@@ -295,6 +297,22 @@ NVIDIA GPUs are read through NVML and AMD GPUs through amdsmi. With `provider = 
 library that reports devices wins. On machines without GPUs, set `provider = "fake"` to work with
 simulated devices.
 
+### NVIDIA MIG
+
+GPUs partitioned with MIG (`nvidia-smi mig`, `nvidia-mig-parted`) are discovered automatically:
+each slice is listed as its own device with `kind: "mig"`, its parent GPU and its profile. An
+instance asks for a slice with `mig_profile`:
+
+```json
+{"gpu": {"mode": "whole", "mig_profile": "3g.40gb"}}
+```
+
+`"any"` accepts any slice, and pinning a `MIG-` UUID works too. Requests without them never land
+on slices. An instance uses a single slice (`count` 1, no tensor parallelism across slices), and
+`fraction` mode shares a slice between instances. The manager does not create or destroy slices.
+After changing a layout, call `POST /api/v1/gpus/rescan` or wait for the periodic resync;
+instances placed on removed slices move to `failed`.
+
 Optional extras install vendor telemetry bindings:
 
 ```bash
@@ -321,6 +339,7 @@ Smoke tests for a real GPU host are deselected by default:
 ```bash
 ELECTRIC_CASTLE_HW_VLLM=/opt/vllm/.venv/bin/vllm \
 uv run --extra nvidia pytest -m gpu tests/hardware -v      # or --extra amd
+uv run --extra nvidia pytest -m mig tests/hardware -v      # needs a MIG layout
 ```
 
 ## Apple Silicon Devices
