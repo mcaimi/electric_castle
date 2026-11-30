@@ -178,6 +178,67 @@
         "title": "ApiKeyView",
         "type": "object"
       },
+      "CachedModel": {
+        "properties": {
+          "last_modified": {
+            "format": "date-time",
+            "title": "Last Modified",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/CachedRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "size_bytes": {
+            "description": "On-disk size, counting files shared by revisions once.",
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repo_id",
+          "size_bytes",
+          "last_modified",
+          "revisions"
+        ],
+        "title": "CachedModel",
+        "type": "object"
+      },
+      "CachedRevision": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "last_modified": {
+            "format": "date-time",
+            "title": "Last Modified",
+            "type": "string"
+          },
+          "refs": {
+            "description": "Refs pointing at this commit, such as \"main\".",
+            "items": {
+              "type": "string"
+            },
+            "title": "Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commit",
+          "refs",
+          "last_modified"
+        ],
+        "title": "CachedRevision",
+        "type": "object"
+      },
       "DesiredState": {
         "enum": [
           "running",
@@ -1645,7 +1706,7 @@
           },
           "profiles": {
             "items": {
-              "$ref": "#/components/schemas/ProfileView"
+              "$ref": "#/components/schemas/RuntimeSummary"
             },
             "title": "Profiles",
             "type": "array"
@@ -1766,54 +1827,6 @@
           "tensor_parallel_size"
         ],
         "title": "PlannedPlacement",
-        "type": "object"
-      },
-      "ProfileView": {
-        "properties": {
-          "checked": {
-            "description": "False while `vllm --version` is still running.",
-            "title": "Checked",
-            "type": "boolean"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          },
-          "vllm_executable": {
-            "title": "Vllm Executable",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "vllm_executable",
-          "checked",
-          "version",
-          "error"
-        ],
-        "title": "ProfileView",
         "type": "object"
       },
       "ReadinessStatus": {
@@ -2064,6 +2077,189 @@
           "end_reason"
         ],
         "title": "RunView",
+        "type": "object"
+      },
+      "RuntimeDetail": {
+        "properties": {
+          "checked": {
+            "description": "False while `vllm --version` is still running.",
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "hf_cache_dir": {
+            "description": "Hugging Face hub cache vLLM uses with this runtime.",
+            "title": "Hf Cache Dir",
+            "type": "string"
+          },
+          "hf_cache_source": {
+            "description": "Variable the cache path comes from, or `default` for `~/.cache`.",
+            "enum": [
+              "HF_HUB_CACHE",
+              "HF_HOME",
+              "XDG_CACHE_HOME",
+              "default"
+            ],
+            "title": "Hf Cache Source",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "vllm_executable": {
+            "title": "Vllm Executable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "vllm_executable",
+          "checked",
+          "version",
+          "error",
+          "hf_cache_dir",
+          "hf_cache_source"
+        ],
+        "title": "RuntimeDetail",
+        "type": "object"
+      },
+      "RuntimeEnv": {
+        "properties": {
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment variables set by the profile.",
+            "title": "Env",
+            "type": "object"
+          },
+          "runtime": {
+            "title": "Runtime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtime",
+          "env"
+        ],
+        "title": "RuntimeEnv",
+        "type": "object"
+      },
+      "RuntimeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RuntimeList",
+        "type": "object"
+      },
+      "RuntimeModels": {
+        "properties": {
+          "cache_dir": {
+            "title": "Cache Dir",
+            "type": "string"
+          },
+          "cache_exists": {
+            "title": "Cache Exists",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CachedModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "runtime": {
+            "title": "Runtime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtime",
+          "cache_dir",
+          "cache_exists",
+          "items"
+        ],
+        "title": "RuntimeModels",
+        "type": "object"
+      },
+      "RuntimeSummary": {
+        "properties": {
+          "checked": {
+            "description": "False while `vllm --version` is still running.",
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "vllm_executable": {
+            "title": "Vllm Executable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "vllm_executable",
+          "checked",
+          "version",
+          "error"
+        ],
+        "title": "RuntimeSummary",
         "type": "object"
       },
       "TargetGroup": {
@@ -3719,6 +3915,219 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/runtimes": {
+      "get": {
+        "operationId": "runtimes_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List runtimes",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/runtimes/{name}": {
+      "get": {
+        "operationId": "runtimes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown runtime"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a runtime",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/runtimes/{name}/env": {
+      "get": {
+        "description": "Values are returned as configured and may contain secrets.",
+        "operationId": "runtimes_env",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeEnv"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown runtime"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a runtime's environment",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "admin"
+      }
+    },
+    "/api/v1/runtimes/{name}/models": {
+      "get": {
+        "description": "Models in the runtime's Hugging Face hub cache: `HF_HUB_CACHE`, `HF_HOME/hub`, `XDG_CACHE_HOME/huggingface/hub` or `~/.cache/huggingface/hub`, first match wins.",
+        "operationId": "runtimes_models",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeModels"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown runtime"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List cached models",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/scheduling/plan": {
       "post": {
         "description": "Where a GPU request would be placed right now. Reserves nothing.",
@@ -3891,6 +4300,10 @@
     {
       "description": "Nodes and their vLLM runtime profiles.",
       "name": "nodes"
+    },
+    {
+      "description": "vLLM runtime profiles and their cached models.",
+      "name": "runtimes"
     },
     {
       "description": "Audit log of lifecycle changes.",
