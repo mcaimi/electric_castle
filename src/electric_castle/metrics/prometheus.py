@@ -19,6 +19,7 @@ from electric_castle.domain.status import InstanceStatus
 from electric_castle.metrics.collector import foreign_memory
 
 GPU_LABELS = ["node", "gpu_uuid", "gpu_index", "gpu_name"]
+GPU_INFO_LABELS = ["node", "gpu_uuid", "kind", "parent_uuid", "mig_profile"]
 INSTANCE_LABELS = ["node", "instance_id", "instance_name", "model"]
 
 
@@ -55,10 +56,24 @@ class ElectricCastleCollector(Collector):
         util = _gauge("ec_gpu_utilization_ratio", "GPU compute utilization (0-1).", GPU_LABELS)
         power = _gauge("ec_gpu_power_watts", "GPU power draw.", GPU_LABELS)
         temp = _gauge("ec_gpu_temperature_celsius", "GPU temperature.", GPU_LABELS)
+        info = _gauge(
+            "ec_gpu_info", "Device kind and MIG parentage; always 1. Join on gpu_uuid.",
+            GPU_INFO_LABELS,
+        )  # fmt: skip
 
         foreign_by_gpu = foreign_memory(telemetry, cache.our_pids())
         for device in agent.gpu.list_devices():
             labels = [node, device.uuid, str(device.index), device.name]
+            info.add_metric(
+                [
+                    node,
+                    device.uuid,
+                    device.kind,
+                    device.parent_uuid or "",
+                    device.mig_profile or "",
+                ],
+                1,
+            )
             total.add_metric(labels, device.memory_total_bytes)
             reserved.add_metric(labels, cache.reserved_fraction.get(device.uuid, 0.0))
             sample = telemetry.sample_for(device.uuid)
@@ -74,7 +89,7 @@ class ElectricCastleCollector(Collector):
                 power.add_metric(labels, sample.power_watts)
             if sample.temperature_celsius is not None:
                 temp.add_metric(labels, sample.temperature_celsius)
-        yield from (used, total, reserved, foreign, util, power, temp)
+        yield from (used, total, reserved, foreign, util, power, temp, info)
 
     def _instances(self, node: str, cache: Any) -> Iterator[Any]:
         status = _gauge(

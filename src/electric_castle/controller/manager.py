@@ -151,6 +151,22 @@ class InstanceManager:
         log.info("instance supervisors started", count=len(ids))
 
     async def _fail_instances_on_missing_gpus(self) -> None:
+        for instance_id, missing in (await self._instances_on_missing_gpus()).items():
+            log.warning("instance placed on missing GPUs", instance_id=instance_id, gpus=missing)
+            await self.supervisors[instance_id].gpu_lost(missing)
+
+    async def inventory_changed(self) -> None:
+        """The GPU inventory changed while running: fail instances whose GPUs are gone and let
+        pending ones retry on new devices."""
+        for instance_id, missing in (await self._instances_on_missing_gpus()).items():
+            if (supervisor := self.supervisors.get(instance_id)) is not None:
+                log.warning(
+                    "instance placed on missing GPUs", instance_id=instance_id, gpus=missing
+                )
+                supervisor.request_gpu_lost(missing)
+        self.capacity_changed()
+
+    async def _instances_on_missing_gpus(self) -> dict[str, list[str]]:
         async with self.sessionmaker() as session:
             present = {g.uuid for g in await GpuRepo(session).list_all() if g.present}
             affected: dict[str, list[str]] = defaultdict(list)
@@ -160,9 +176,7 @@ class InstanceManager:
                 for r in await ReservationRepo(session).for_instance(inst.id):
                     if r.gpu_uuid not in present:
                         affected[inst.id].append(r.gpu_uuid)
-        for instance_id, missing in affected.items():
-            log.warning("instance placed on missing GPUs", instance_id=instance_id, gpus=missing)
-            await self.supervisors[instance_id].gpu_lost(sorted(missing))
+        return {instance_id: sorted(missing) for instance_id, missing in affected.items()}
 
     async def _handle_orphans(self) -> None:
         """Deal with marked processes that no instance claims, per ``orphan_policy``."""
@@ -330,6 +344,11 @@ class InstanceManager:
                             "pci_bus_id": g.pci_bus_id,
                             "memory_total_bytes": g.memory_total_bytes,
                             "mig_enabled": g.mig_enabled,
+                            "kind": g.kind,
+                            "parent_uuid": g.parent_uuid,
+                            "mig_profile": g.mig_profile,
+                            "mig_gi_id": g.mig_gi_id,
+                            "mig_ci_id": g.mig_ci_id,
                         }
                     ),
                     present=g.present,

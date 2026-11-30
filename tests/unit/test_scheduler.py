@@ -43,6 +43,31 @@ def dev(index: int, gib: int = 80, name: str = "A100", **kw: Any) -> DeviceCapac
     return DeviceCapacity(device=device, **defaults)
 
 
+def mig(
+    n: int, profile: str = "3g.40gb", gib: int = 40, parent: int = 0, **kw: Any
+) -> DeviceCapacity:
+    defaults: dict[str, Any] = {
+        "present": True,
+        "reserved_fraction": 0.0,
+        "exclusive": False,
+        "instance_count": 0,
+        "observed_free_bytes": None,
+    }
+    defaults.update(kw)
+    device = GpuDevice(
+        uuid=f"MIG-{parent}-{n}",
+        index=parent,
+        vendor="nvidia",
+        name=f"A100 MIG {profile}",
+        pci_bus_id=f"0000:{parent:02x}:00.0",
+        memory_total_bytes=gib * GIB,
+        kind="mig",
+        parent_uuid=f"gpu-{parent}",
+        mig_profile=profile,
+    )
+    return DeviceCapacity(device=device, **defaults)
+
+
 def frac(f: float, count: int = 1, **kw: Any) -> GpuRequest:
     return GpuRequest(memory_fraction=f, count=count, **kw)
 
@@ -133,6 +158,45 @@ def test_filters_absent_mig_vendor_and_pins() -> None:
     assert isinstance(place(frac(0.1, vendor="amd"), devices, CFG), Unschedulable)
 
 
+def test_mig_slices_only_serve_mig_requests() -> None:
+    devices = [dev(0, mig=True), mig(0), mig(1, "1g.10gb", 10), dev(1)]
+    result = place(frac(0.1), devices, CFG)
+    assert isinstance(result, Placement)
+    assert result.gpu_uuids == ["gpu-1"]  # never the parent, never a slice
+
+    result = place(frac(0.5, mig_profile="1g.10gb"), devices, CFG)
+    assert isinstance(result, Placement)
+    assert result.gpu_uuids == ["MIG-0-1"]
+    assert result.tensor_parallel_size == 1
+
+    result = place(GpuRequest(mode="whole", mig_profile="3g.40gb"), devices, CFG)
+    assert isinstance(result, Placement)
+    assert (result.gpu_uuids, result.exclusive) == (["MIG-0-0"], True)
+
+    result = place(frac(0.1, pin_uuids=["MIG-0-0"]), devices, CFG)
+    assert isinstance(result, Placement)
+    assert result.gpu_uuids == ["MIG-0-0"]
+
+    result = place(frac(0.1, mig_profile="7g.80gb"), devices, CFG)
+    assert isinstance(result, Unschedulable)
+    assert "7g.80gb" in result.reason
+
+
+def test_mig_any_profile_best_fit() -> None:
+    devices = [mig(0), mig(1, reserved_fraction=0.5, instance_count=1)]
+    result = place(frac(0.2, mig_profile="any"), devices, CFG)
+    assert isinstance(result, Placement)
+    assert result.gpu_uuids == ["MIG-0-1"]  # the fuller slice
+
+
+def test_mig_fraction_uses_slice_memory() -> None:
+    result = place(GpuRequest(memory_gib=10, mig_profile="any"), [mig(0, gib=40)], CFG)
+    assert isinstance(result, Placement)
+    assert result.memory_fraction == 0.25
+    full = place(GpuRequest(memory_gib=50, mig_profile="any"), [mig(0, gib=40)], CFG)
+    assert isinstance(full, Unschedulable)
+
+
 def test_deterministic() -> None:
     devices = [dev(i) for i in range(4)]
     assert place(frac(0.25, count=2), devices, CFG) == place(frac(0.25, count=2), devices, CFG)
@@ -154,6 +218,13 @@ requests = st.one_of(
         memory_gib=st.floats(0.5, 90.0),
     ),
     st.builds(GpuRequest, mode=st.just("whole"), count=st.integers(1, 3)),
+    st.builds(
+        GpuRequest,
+        mode=st.just("fraction"),
+        memory_fraction=st.floats(0.01, 1.0),
+        mig_profile=st.sampled_from(["any", "1g.10gb", "3g.40gb"]),
+    ),
+    st.builds(GpuRequest, mode=st.just("whole"), mig_profile=st.sampled_from(["any", "3g.40gb"])),
 )
 
 
@@ -178,12 +249,21 @@ def _apply(devices: list[DeviceCapacity], p: Placement) -> list[DeviceCapacity]:
 )
 def test_placements_never_overcommit(sizes: list[int], reqs: list[GpuRequest]) -> None:
     devices = [dev(i, gib=g) for i, g in enumerate(sizes)]
+    # One GPU in MIG mode with two slices: neither it nor its slices may serve plain requests.
+    devices += [
+        dev(len(sizes), mig=True),
+        mig(0, parent=len(sizes)),
+        mig(1, "1g.10gb", 10, parent=len(sizes)),
+    ]
     owners: dict[str, list[bool]] = {d.device.uuid: [] for d in devices}
     for req in reqs:
         result = place(req, devices, CFG)
         if isinstance(result, Unschedulable):
             continue
         assert len(result.gpu_uuids) == req.count == result.tensor_parallel_size
+        assert f"gpu-{len(sizes)}" not in result.gpu_uuids, "placed on a GPU in MIG mode"
+        on_slices = [u.startswith("MIG-") for u in result.gpu_uuids]
+        assert all(on_slices) if req.wants_mig else not any(on_slices)
         assert len(set(result.gpu_uuids)) == req.count
         for uuid in result.gpu_uuids:
             owners[uuid].append(result.exclusive)

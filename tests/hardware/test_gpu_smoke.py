@@ -103,15 +103,19 @@ def test_gpus_are_detected() -> None:
         samples = provider.sample()
         assert {s.uuid for s in samples} == {d.uuid for d in devices}
         assert all(s.memory_total_bytes > 0 for s in samples)
-        assert sorted(d.index for d in devices) == list(range(len(devices)))
+        gpus = [d for d in devices if d.kind == "gpu"]  # MIG slices share their parent's index
+        assert sorted(d.index for d in gpus) == list(range(len(gpus)))
     finally:
         provider.shutdown()
 
 
 @needs_vllm
 async def test_two_fractional_instances_share_a_gpu(hw_client: httpx.AsyncClient) -> None:
-    gpus = (await hw_client.get("/api/v1/gpus")).json()["items"]
-    first = gpus[0]["uuid"]
+    gpus = (await hw_client.get("/api/v1/gpus?kind=gpu")).json()["items"]
+    usable = [g for g in gpus if not g["mig_enabled"]]
+    if not usable:
+        pytest.skip("every GPU is in MIG mode")
+    first = usable[0]["uuid"]
     for name in ("share-a", "share-b"):
         r = await hw_client.post(
             "/api/v1/instances",
@@ -149,9 +153,9 @@ async def test_two_fractional_instances_share_a_gpu(hw_client: httpx.AsyncClient
 
 @needs_vllm
 async def test_tensor_parallel_on_whole_gpus(hw_client: httpx.AsyncClient) -> None:
-    gpus = (await hw_client.get("/api/v1/gpus")).json()["items"]
-    if len(gpus) < 2:
-        pytest.skip("needs at least 2 GPUs")
+    gpus = (await hw_client.get("/api/v1/gpus?kind=gpu")).json()["items"]
+    if len([g for g in gpus if not g["mig_enabled"]]) < 2:
+        pytest.skip("needs at least 2 GPUs not in MIG mode")
     r = await hw_client.post(
         "/api/v1/instances",
         json={"name": "tp2", "model": MODEL, "gpu": {"mode": "whole", "count": 2},

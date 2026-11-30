@@ -20,6 +20,21 @@ class StubGpu:
     temp: Any = 50
     procs: list[tuple[int, int | None]] = field(default_factory=list)
     mig: bool | None = False
+    # MIG slices by slot; None marks an unused slot. Only read when ``mig`` is true.
+    mig_devices: list[StubMig | None] = field(default_factory=list)
+    mig_pending: bool | None = None
+
+
+@dataclass
+class StubMig:
+    uuid: str
+    name: str
+    total: int
+    used: int = 0
+    gi: int | None = 1
+    ci: int | None = 0
+    slices: int = 3
+    procs: list[tuple[int, int | None]] = field(default_factory=list)
 
 
 def make_pynvml(gpus: list[StubGpu], fail_init: bool = False) -> Any:
@@ -41,9 +56,32 @@ def make_pynvml(gpus: list[StubGpu], fail_init: bool = False) -> Any:
             raise NVMLError("Driver Not Loaded")
         mod.initialized = True
 
+    class NVMLError_NotFound(NVMLError):
+        pass
+
     def get_mig_mode(h: StubGpu) -> tuple[int, int]:
         mig = unsupported_if_none(h.mig)
-        return (int(mig), int(mig))
+        pending = mig if h.mig_pending is None else h.mig_pending
+        return (int(mig), int(pending))
+
+    def mig_handle(h: StubGpu, slot: int) -> StubMig:
+        mig = h.mig_devices[slot]
+        if mig is None:
+            raise NVMLError_NotFound("not found")
+        return mig
+
+    def mig_only(value: Any) -> Any:
+        if not isinstance(value, StubMig):
+            raise NVMLError("not a MIG device")
+        return value
+
+    def unsupported_on_mig(fn: Any) -> Any:
+        def wrapper(h: Any, *args: Any) -> Any:
+            if isinstance(h, StubMig):
+                raise NVMLError_NotSupported("not supported on MIG")
+            return fn(h, *args)
+
+        return wrapper
 
     mod.NVMLError = NVMLError
     mod.NVMLError_NotSupported = NVMLError_NotSupported
@@ -57,10 +95,22 @@ def make_pynvml(gpus: list[StubGpu], fail_init: bool = False) -> Any:
     mod.nvmlDeviceGetName = lambda h: h.name.encode()  # older bindings return bytes
     mod.nvmlDeviceGetPciInfo = lambda h: SimpleNamespace(busId=h.bdf.encode())
     mod.nvmlDeviceGetMemoryInfo = lambda h: SimpleNamespace(total=h.total, used=h.used)
-    mod.nvmlDeviceGetUtilizationRates = lambda h: SimpleNamespace(gpu=unsupported_if_none(h.util))
-    mod.nvmlDeviceGetPowerUsage = lambda h: unsupported_if_none(h.power)
-    mod.nvmlDeviceGetTemperature = lambda h, _sensor: unsupported_if_none(h.temp)
+    mod.nvmlDeviceGetUtilizationRates = unsupported_on_mig(
+        lambda h: SimpleNamespace(gpu=unsupported_if_none(h.util))
+    )
+    mod.nvmlDeviceGetPowerUsage = unsupported_on_mig(lambda h: unsupported_if_none(h.power))
+    mod.nvmlDeviceGetTemperature = unsupported_on_mig(
+        lambda h, _sensor: unsupported_if_none(h.temp)
+    )
     mod.nvmlDeviceGetMigMode = get_mig_mode
+    mod.nvmlDeviceGetMaxMigDeviceCount = lambda h: len(h.mig_devices)
+    mod.nvmlDeviceGetMigDeviceHandleByIndex = mig_handle
+    mod.nvmlDeviceGetGpuInstanceId = lambda h: unsupported_if_none(mig_only(h).gi)
+    mod.nvmlDeviceGetComputeInstanceId = lambda h: unsupported_if_none(mig_only(h).ci)
+    mod.nvmlDeviceGetAttributes = lambda h: SimpleNamespace(
+        gpuInstanceSliceCount=mig_only(h).slices, memorySizeMB=h.total // 1024**2
+    )
+    mod.NVMLError_NotFound = NVMLError_NotFound
     mod.nvmlDeviceGetComputeRunningProcesses = lambda h: [
         SimpleNamespace(pid=pid, usedGpuMemory=used) for pid, used in h.procs
     ]

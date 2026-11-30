@@ -72,6 +72,11 @@ class NodeRepo:
             row.pci_bus_id = device.pci_bus_id
             row.memory_total_bytes = device.memory_total_bytes
             row.mig_enabled = device.mig_enabled
+            row.kind = device.kind
+            row.parent_uuid = device.parent_uuid
+            row.mig_profile = device.mig_profile
+            row.mig_gi_id = device.mig_gi_id
+            row.mig_ci_id = device.mig_ci_id
             row.present = True
             row.last_seen = now
 
@@ -88,10 +93,21 @@ class GpuRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def list_all(self, node_id: str | None = None) -> list[Gpu]:
-        stmt = select(Gpu).order_by(Gpu.node_id, Gpu.index, Gpu.uuid)
+    async def list_all(
+        self,
+        node_id: str | None = None,
+        *,
+        kind: str | None = None,
+        parent_uuid: str | None = None,
+    ) -> list[Gpu]:
+        # Parents sort before their slices: "gpu" < "mig".
+        stmt = select(Gpu).order_by(Gpu.node_id, Gpu.index, Gpu.kind, Gpu.uuid)
         if node_id is not None:
             stmt = stmt.where(Gpu.node_id == node_id)
+        if kind is not None:
+            stmt = stmt.where(Gpu.kind == kind)
+        if parent_uuid is not None:
+            stmt = stmt.where(Gpu.parent_uuid == parent_uuid)
         return list((await self.session.scalars(stmt)).all())
 
     async def get(self, uuid: str) -> Gpu | None:

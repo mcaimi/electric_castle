@@ -25,6 +25,26 @@ def test_fake(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(p.list_devices()) == 1
 
 
+def test_fake_with_mig_slices() -> None:
+    settings = GpuSettings(
+        provider="fake",
+        fake_devices=[
+            {"memory_gib": 80, "mig_slices": [{"profile": "3g.40gb", "memory_gib": 40}]},
+            {"memory_gib": 80},
+        ],
+    )
+    p = create_provider(settings)
+    assert [d.kind for d in p.list_devices()] == ["gpu", "mig", "gpu"]
+
+
+def test_fake_mig_slices_must_fit() -> None:
+    with pytest.raises(ValueError, match="exceed the device memory"):
+        GpuSettings(
+            provider="fake",
+            fake_devices=[{"memory_gib": 10, "mig_slices": [{"profile": "x", "memory_gib": 20}]}],
+        )
+
+
 def test_auto_prefers_nvidia(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "pynvml", make_pynvml([_gpu()]))
     monkeypatch.setitem(sys.modules, "amdsmi", make_amdsmi([_gpu()]))

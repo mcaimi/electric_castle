@@ -43,11 +43,22 @@ def _ceil4(value: float) -> float:
     return math.ceil(value * 10_000 - _EPS) / 10_000
 
 
+def _kind_matches(d: GpuDevice, req: GpuRequest) -> bool:
+    """MIG slices serve MIG requests only; a GPU in MIG mode serves nothing itself."""
+    if d.mig_enabled:
+        return False
+    if not d.is_mig:
+        return not req.wants_mig
+    if req.mig_profile is None:
+        return req.wants_mig  # pinned to slices
+    return req.mig_profile in ("any", d.mig_profile)
+
+
 def _eligible(cap: DeviceCapacity, req: GpuRequest) -> bool:
     d = cap.device
     return (
         cap.present
-        and not d.mig_enabled
+        and _kind_matches(d, req)
         and (req.vendor is None or d.vendor == req.vendor)
         and (req.pin_uuids is None or d.uuid in req.pin_uuids)
     )
@@ -86,6 +97,8 @@ def place(
         known = {c.device.uuid for c in candidates}
         missing = sorted(set(req.pin_uuids) - known)
         return Unschedulable(f"pinned GPUs not available: {', '.join(missing)}")
+    if not candidates and req.mig_profile is not None:
+        return Unschedulable(f"no MIG slice with profile {req.mig_profile!r} on this node")
     if len(candidates) < req.count:
         return Unschedulable(
             f"needs {req.count} GPU(s), {len(candidates)} eligible GPU(s) on this node"

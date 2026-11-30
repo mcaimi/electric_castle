@@ -10,7 +10,7 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
@@ -20,7 +20,6 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-from electric_castle.domain.gpu import GpuVendor
 from electric_castle.domain.specs import HealthPolicy, RestartPolicy, reserved_env_keys
 from electric_castle.security import TOKEN_RE
 
@@ -56,11 +55,25 @@ class DatabaseSettings(BaseModel):
     event_retention_days: float = Field(default=30.0, ge=0, description="0 keeps events forever.")
 
 
+class FakeMigSliceSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    profile: str = Field(min_length=1, max_length=32)
+    memory_gib: float = Field(gt=0)
+
+
 class FakeDeviceSettings(BaseModel):
     model_config = {"extra": "forbid"}
 
     name: str = "Fake GPU 80GB"
     memory_gib: float = Field(default=80.0, gt=0)
+    mig_slices: list[FakeMigSliceSettings] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _slices_fit(self) -> Self:
+        if sum(s.memory_gib for s in self.mig_slices) > self.memory_gib:
+            raise ValueError("MIG slices exceed the device memory")
+        return self
 
 
 class GpuSettings(BaseModel):
@@ -68,6 +81,9 @@ class GpuSettings(BaseModel):
 
     provider: Literal["auto", "apple", "nvidia", "amd", "fake"] = "auto"
     sample_interval_s: float = Field(default=5.0, gt=0)
+    inventory_resync_s: float = Field(
+        default=60.0, ge=0, description="Re-enumerate devices this often; 0 disables."
+    )
     amd_visibility: Literal["hip", "rocr"] = "hip"
     fake_devices: list[FakeDeviceSettings] = Field(
         default_factory=lambda: [FakeDeviceSettings(), FakeDeviceSettings()]
@@ -137,7 +153,6 @@ class RuntimeProfile(BaseModel):
 
     vllm_executable: Path
     env: dict[str, str] = Field(default_factory=dict)
-    backend: GpuVendor = "auto"
 
     @field_validator("vllm_executable")
     @classmethod

@@ -6,10 +6,10 @@ import structlog
 
 from electric_castle.config import GpuSettings
 from electric_castle.gpu.amd import AmdSmiProvider
+from electric_castle.gpu.apple import AppleProvider
 from electric_castle.gpu.base import GpuProvider, GpuProviderError, NoGpuProvider
 from electric_castle.gpu.fake import FakeProvider
 from electric_castle.gpu.nvml import NvmlProvider
-from electric_castle.gpu.apple import AppleProvider
 
 log = structlog.get_logger(__name__)
 
@@ -24,7 +24,14 @@ def create_provider(settings: GpuSettings) -> GpuProvider:
     """
     match settings.provider:
         case "fake":
-            fake = FakeProvider([(d.name, d.memory_gib) for d in settings.fake_devices])
+            fake = FakeProvider(
+                [(d.name, d.memory_gib) for d in settings.fake_devices],
+                mig={
+                    i: [(s.profile, s.memory_gib) for s in d.mig_slices]
+                    for i, d in enumerate(settings.fake_devices)
+                    if d.mig_slices
+                },
+            )
             fake.init()
             return fake
         case "nvidia":
