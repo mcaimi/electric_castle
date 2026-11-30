@@ -26,6 +26,7 @@ from electric_castle.api.routers import (
     instances,
     metrics,
     nodes,
+    runtimes,
     system,
 )
 from electric_castle.config import Settings, load_settings
@@ -50,6 +51,7 @@ OPENAPI_TAGS = [
     {"name": "scheduling", "description": "Placement dry runs."},
     {"name": "gpus", "description": "GPU inventory, reservations and live telemetry."},
     {"name": "nodes", "description": "Nodes and their vLLM runtime profiles."},
+    {"name": "runtimes", "description": "vLLM runtime profiles and their cached models."},
     {"name": "events", "description": "Audit log of lifecycle changes."},
     {"name": "metrics", "description": "Resource summary and Prometheus discovery."},
     {"name": "api-keys", "description": "API key management (admin)."},
@@ -254,6 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         instances.scheduling,
         gpus.router,
         nodes.router,
+        runtimes.router,
         events.router,
         metrics.router,
         apikeys.router,

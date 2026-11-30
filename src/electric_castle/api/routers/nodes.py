@@ -11,18 +11,10 @@ from sqlalchemy import func, select
 from electric_castle.api.auth import scoped
 from electric_castle.api.deps import SessionDep
 from electric_castle.api.errors import ApiError, ErrorResponse
+from electric_castle.api.routers.runtimes import RuntimeSummary, runtime_summaries
 from electric_castle.db.models import Gpu, Instance, Node
-from electric_castle.runtime.profiles import ProfileStatus
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
-
-
-class ProfileView(BaseModel):
-    name: str
-    vllm_executable: str
-    checked: bool = Field(description="False while `vllm --version` is still running.")
-    version: str | None
-    error: str | None
 
 
 class NodeView(BaseModel):
@@ -34,7 +26,7 @@ class NodeView(BaseModel):
     gpu_count: int = Field(description="Physical GPUs present, including those in MIG mode.")
     mig_slice_count: int = Field(description="MIG slices present.")
     instance_count: int
-    profiles: list[ProfileView]
+    profiles: list[RuntimeSummary]
     first_seen: datetime
     last_seen: datetime
 
@@ -43,24 +35,8 @@ class NodeList(BaseModel):
     items: list[NodeView]
 
 
-def _profiles(request: Request, node_id: str) -> list[ProfileView]:
-    state = request.app.state
-    if node_id != state.agent.node_id:
-        return []
-    checked: dict[str, ProfileStatus] = getattr(state, "profile_status", {})
-    views = []
-    for name, profile in sorted(state.settings.runtime.profiles.items()):
-        status = checked.get(name)
-        views.append(
-            ProfileView(
-                name=name,
-                vllm_executable=str(profile.vllm_executable),
-                checked=status is not None,
-                version=status.version if status else None,
-                error=status.error if status else None,
-            )
-        )
-    return views
+def _profiles(request: Request, node_id: str) -> list[RuntimeSummary]:
+    return runtime_summaries(request) if node_id == request.app.state.agent.node_id else []
 
 
 async def _views(request: Request, session: SessionDep, nodes: list[Node]) -> list[NodeView]:
