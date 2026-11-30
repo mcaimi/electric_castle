@@ -1,0 +1,60 @@
+# Base image for electric_castle: Python runtime, uv, and the project installed in a venv
+# without GPU backend extras. No entrypoint is defined; derived images add the extras
+# they need and decide how to run it.
+
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:debian-slim
+ARG RUNTIME_IMAGE=docker.io/library/debian:latest
+
+# --- build stage -----------------------------------------------------------
+FROM ${UV_IMAGE} AS builder
+
+# Extra arguments for `uv sync` (e.g. "--extra nvidia").
+ARG UV_SYNC_ARGS=""
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=automatic \
+    UV_PYTHON_INSTALL_DIR=/opt/python \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
+
+WORKDIR /src
+
+# Dependencies first, so this layer is cached until the lockfile changes.
+COPY pyproject.toml uv.lock .python-version ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project ${UV_SYNC_ARGS}
+
+# Then the project itself (non-editable, so the venv does not depend on /src).
+COPY README.md LICENSE ./
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-editable ${UV_SYNC_ARGS}
+
+# --- runtime stage ---------------------------------------------------------
+FROM ${RUNTIME_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
+
+# The venv's interpreter symlinks into the uv-managed Python, so both are copied
+# to the same paths they had in the build stage.
+COPY --from=builder /opt/python /opt/python
+COPY --from=builder /opt/venv /opt/venv
+
+# Project metadata, so `uv run` and `uv sync` in derived images resolve against the
+# same lockfile. The package itself is already installed in /opt/venv.
+WORKDIR /app
+COPY --from=builder /src/pyproject.toml /src/uv.lock /src/.python-version /src/README.md ./
+
+ENV PATH="/opt/venv/bin:${PATH}" \
+    VIRTUAL_ENV=/opt/venv \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_INSTALL_DIR=/opt/python \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
