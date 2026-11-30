@@ -25,6 +25,7 @@ The server listens on `0.0.0.0:8800` by default.
 | `GET /api/v1/gpus` | GPU and MIG slice inventory with reservations, live telemetry and per-process memory |
 | `POST /api/v1/gpus/rescan` | Re-enumerate devices, for example after changing a MIG layout |
 | `GET /api/v1/nodes` | Nodes with their runtime profiles and vLLM versions |
+| `GET /api/v1/runtimes` | Runtime profiles; `/{name}` details, `/{name}/models` cached Hugging Face models, `/{name}/env` (admin) |
 | `GET /api/v1/events` | Lifecycle event log |
 | `GET /api/v1/metrics/summary` | GPU and instance resource and serving metrics (JSON) |
 | `GET /api/v1/instances/{ref}/metrics` | Metrics of one instance |
