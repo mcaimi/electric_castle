@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
+
+from structlog.testing import capture_logs
 
 from electric_castle.agent.local import LocalNodeAgent
 from electric_castle.config import RuntimeSettings
@@ -34,7 +37,7 @@ async def test_sample_once_groups_processes_by_gpu() -> None:
 class _FailingAgent:
     node_id = "n1"
 
-    async def inventory(self) -> NodeInventory:
+    async def inventory(self, rescan: bool = False) -> NodeInventory:
         raise NotImplementedError
 
     async def gpu_samples(self) -> list[GpuSample]:
@@ -72,3 +75,32 @@ async def test_background_loop_samples_periodically() -> None:
     finally:
         await sampler.stop()
     await sampler.stop()  # idempotent
+
+
+class _HiddenMigAgent:
+    node_id = "n1"
+
+    async def inventory(self, rescan: bool = False) -> NodeInventory:
+        raise NotImplementedError
+
+    async def gpu_samples(self) -> list[GpuSample]:
+        now = datetime.now(UTC)
+        return [
+            GpuSample(uuid="MIG-a", sampled_at=now, memory_used_bytes=5 * GIB,
+                      memory_total_bytes=40 * GIB),
+            GpuSample(uuid="MIG-b", sampled_at=now, memory_used_bytes=20 * 1024**2,
+                      memory_total_bytes=40 * GIB),
+        ]  # fmt: skip
+
+    async def gpu_process_usage(self) -> list[GpuProcessUsage]:
+        return []
+
+
+async def test_warns_once_when_mig_processes_are_hidden() -> None:
+    sampler = GpuSampler(_HiddenMigAgent(), interval_s=60)  # type: ignore[arg-type]
+    with capture_logs() as logs:
+        await sampler.sample_once()
+        await sampler.sample_once()
+    warnings = [e for e in logs if e["log_level"] == "warning"]
+    assert len(warnings) == 1
+    assert warnings[0]["gpus"] == ["MIG-a"]  # an idle slice's few MiB are not suspicious

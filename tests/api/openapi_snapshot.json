@@ -373,7 +373,7 @@
       },
       "GpuRequest": {
         "additionalProperties": false,
-        "description": "How much GPU an instance needs.\n\n``fraction``: share GPUs; each of ``count`` GPUs gives ``memory_fraction`` of its total memory\n(or ``memory_gib``). ``whole``: ``count`` dedicated GPUs; ``utilization`` overrides the\nconfigured ``--gpu-memory-utilization``. ``count > 1`` means tensor parallelism.",
+        "description": "How much GPU an instance needs.\n\n``fraction``: share GPUs; each of ``count`` GPUs gives ``memory_fraction`` of its total memory\n(or ``memory_gib``). ``whole``: ``count`` dedicated GPUs; ``utilization`` overrides the\nconfigured ``--gpu-memory-utilization``. ``count > 1`` means tensor parallelism.\n\n``mig_profile`` asks for one NVIDIA MIG slice of that profile (``\"3g.40gb\"``) or of any\nprofile (``\"any\"``); both modes then apply within the slice. Without it, only full GPUs are\ncandidates unless ``pin_uuids`` names a ``MIG-`` slice. A process can use a single slice, so\nMIG requests have ``count == 1``.",
         "properties": {
           "count": {
             "default": 1,
@@ -406,6 +406,19 @@
               }
             ],
             "title": "Memory Gib"
+          },
+          "mig_profile": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9.+]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIG slice profile such as \"3g.40gb\", or \"any\".",
+            "title": "Mig Profile"
           },
           "mode": {
             "default": "fraction",
@@ -463,6 +476,41 @@
           }
         },
         "title": "GpuRequest",
+        "type": "object"
+      },
+      "GpuRescanResult": {
+        "properties": {
+          "added": {
+            "description": "Devices seen for the first time.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "missing": {
+            "description": "Devices no longer reported; marked not present.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "returned": {
+            "description": "Devices known from before that are present again.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Returned",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "returned",
+          "missing"
+        ],
+        "title": "GpuRescanResult",
         "type": "object"
       },
       "GpuReservationView": {
@@ -675,6 +723,15 @@
             "title": "Index",
             "type": "integer"
           },
+          "kind": {
+            "description": "`gpu` for a physical GPU, `mig` for a MIG slice.",
+            "enum": [
+              "gpu",
+              "mig"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "last_seen": {
             "format": "date-time",
             "title": "Last Seen",
@@ -685,8 +742,21 @@
             "type": "integer"
           },
           "mig_enabled": {
+            "description": "The GPU is in MIG mode; its slices are listed apart.",
             "title": "Mig Enabled",
             "type": "boolean"
+          },
+          "mig_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a MIG slice, its profile (\"3g.40gb\").",
+            "title": "Mig Profile"
           },
           "name": {
             "title": "Name",
@@ -696,12 +766,24 @@
             "title": "Node Id",
             "type": "string"
           },
+          "parent_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a MIG slice, the GPU it belongs to.",
+            "title": "Parent Uuid"
+          },
           "pci_bus_id": {
             "title": "Pci Bus Id",
             "type": "string"
           },
           "present": {
-            "description": "False when the GPU was not detected at the last startup.",
+            "description": "False when the GPU was not detected at the last inventory sync.",
             "title": "Present",
             "type": "boolean"
           },
@@ -752,6 +834,9 @@
           "pci_bus_id",
           "memory_total_bytes",
           "mig_enabled",
+          "kind",
+          "parent_uuid",
+          "mig_profile",
           "present",
           "first_seen",
           "last_seen",
@@ -1521,6 +1606,7 @@
             "type": "string"
           },
           "gpu_count": {
+            "description": "Physical GPUs present, including those in MIG mode.",
             "title": "Gpu Count",
             "type": "integer"
           },
@@ -1552,6 +1638,11 @@
             "title": "Last Seen",
             "type": "string"
           },
+          "mig_slice_count": {
+            "description": "MIG slices present.",
+            "title": "Mig Slice Count",
+            "type": "integer"
+          },
           "profiles": {
             "items": {
               "$ref": "#/components/schemas/ProfileView"
@@ -1571,6 +1662,7 @@
           "gpu_vendor",
           "agent_url",
           "gpu_count",
+          "mig_slice_count",
           "instance_count",
           "profiles",
           "first_seen",
@@ -2451,6 +2543,46 @@
               "description": "Only GPUs of this node.",
               "title": "Node Id"
             }
+          },
+          {
+            "description": "Only GPUs or only MIG slices.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "gpu",
+                    "mig"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only GPUs or only MIG slices.",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only slices of this GPU.",
+            "in": "query",
+            "name": "parent_uuid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only slices of this GPU.",
+              "title": "Parent Uuid"
+            }
           }
         ],
         "responses": {
@@ -2485,6 +2617,54 @@
           "gpus"
         ],
         "x-required-scope": "read"
+      }
+    },
+    "/api/v1/gpus/rescan": {
+      "post": {
+        "description": "Ask the vendor library to enumerate devices again and sync the inventory. Use it after changing a MIG layout; the periodic resync (`gpu.inventory_resync_s`) does the same.",
+        "operationId": "gpus_rescan",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuRescanResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Enumeration failed"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Re-enumerate GPUs",
+        "tags": [
+          "gpus"
+        ],
+        "x-required-scope": "admin"
       }
     },
     "/api/v1/gpus/{uuid}": {

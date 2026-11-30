@@ -32,6 +32,12 @@ def test_defaults() -> None:
         {"mode": "whole", "count": 2, "pin_uuids": ["a"]},
         {"memory_fraction": 1.5},
         {"mode": "whole", "count": 0},
+        {"memory_fraction": 0.3, "count": 2, "mig_profile": "1g.10gb"},
+        {"memory_fraction": 0.3, "count": 2, "pin_uuids": ["MIG-a", "MIG-b"]},
+        {"memory_fraction": 0.3, "count": 2, "pin_uuids": ["MIG-a", "GPU-b"]},
+        {"memory_fraction": 0.3, "mig_profile": "any", "pin_uuids": ["GPU-b"]},
+        {"memory_fraction": 0.3, "mig_profile": "any", "vendor": "amd"},
+        {"memory_fraction": 0.3, "mig_profile": "3G 40GB"},
     ],
 )
 def test_invalid_gpu_requests(gpu: dict[str, object]) -> None:
@@ -42,6 +48,9 @@ def test_invalid_gpu_requests(gpu: dict[str, object]) -> None:
 def test_valid_gpu_requests() -> None:
     GpuRequest(mode="whole", count=2, utilization=0.8, pin_uuids=["a", "b"])
     GpuRequest(memory_gib=12.5, vendor="amd")
+    assert GpuRequest(memory_fraction=0.5, mig_profile="1g.10gb+me").wants_mig
+    assert GpuRequest(mode="whole", pin_uuids=["MIG-a"]).wants_mig
+    assert not GpuRequest(memory_fraction=0.5).wants_mig
 
 
 @pytest.mark.parametrize(
