@@ -24,7 +24,14 @@ def create_provider(settings: GpuSettings) -> GpuProvider:
     """
     match settings.provider:
         case "fake":
-            fake = FakeProvider([(d.name, d.memory_gib) for d in settings.fake_devices])
+            fake = FakeProvider(
+                [(d.name, d.memory_gib) for d in settings.fake_devices],
+                mig={
+                    i: [(s.profile, s.memory_gib) for s in d.mig_slices]
+                    for i, d in enumerate(settings.fake_devices)
+                    if d.mig_slices
+                },
+            )
             fake.init()
             return fake
         case "nvidia":

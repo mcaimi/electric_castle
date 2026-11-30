@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -31,10 +30,11 @@ from electric_castle.api.routers import (
 )
 from electric_castle.config import Settings, load_settings
 from electric_castle.controller.housekeeping import Housekeeper
+from electric_castle.controller.inventory import InventorySync
 from electric_castle.controller.manager import InstanceManager, ManagerConfig
 from electric_castle.db import migrate
 from electric_castle.db.engine import create_engine, create_session_factory
-from electric_castle.db.repo import ApiKeyRepo, NodeRepo
+from electric_castle.db.repo import ApiKeyRepo
 from electric_castle.gpu.factory import create_provider
 from electric_castle.metrics.collector import MetricsCollector
 from electric_castle.metrics.gpu_sampler import GpuSampler
@@ -86,14 +86,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.push_async_callback(agent.close)
         app.state.agent = agent
 
-        inventory = await agent.inventory()
-        async with sessionmaker.begin() as session:
-            synced = await NodeRepo(session).sync_inventory(inventory, datetime.now(UTC))
+        async def inventory_changed() -> None:
+            if (manager := getattr(app.state, "manager", None)) is not None:
+                await manager.inventory_changed()
+
+        inventory_sync = InventorySync(
+            sessionmaker,
+            agent,
+            interval_s=settings.gpu.inventory_resync_s,
+            on_change=inventory_changed,
+        )
+        app.state.inventory_sync = inventory_sync
+        synced = await inventory_sync.sync_once(initial=True)
         log.info(
             "gpu inventory synced",
-            node=inventory.node_id,
-            vendor=inventory.gpu_vendor,
-            gpus=len(inventory.gpus),
+            node=agent.node_id,
+            vendor=provider.vendor,
+            gpus=len(synced.added) + len(synced.updated) + len(synced.returned),
             added=synced.added,
             missing=synced.missing,
             returned=synced.returned,
@@ -116,6 +125,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.manager = manager
         await manager.start()
         stack.push_async_callback(manager.shutdown)
+        inventory_sync.start()
+        stack.push_async_callback(inventory_sync.stop)
 
         collector = MetricsCollector(
             sessionmaker=sessionmaker,

@@ -33,6 +33,7 @@ from electric_castle.domain.runtime import (
 )
 from electric_castle.domain.specs import HealthPolicy, InstanceSpec, RestartPolicy
 from electric_castle.domain.status import (
+    RESERVING,
     WITHOUT_PROCESS,
     DesiredState,
     Event,
@@ -74,6 +75,7 @@ class Supervisor:
         self._wake = asyncio.Event()
         self._start_requested = False
         self._restart_requested = False
+        self._lost_gpus: list[str] | None = None
         self._next_schedule_at = 0.0
         self._next_probe_at = 0.0
         self._probe_failures = 0
@@ -103,6 +105,11 @@ class Supervisor:
 
     def request_restart(self) -> None:
         self._restart_requested = True
+        self.wake()
+
+    def request_gpu_lost(self, missing: list[str]) -> None:
+        """Reserved GPUs disappeared from the inventory; handled on the supervisor's own loop."""
+        self._lost_gpus = missing
         self.wake()
 
     def retry_scheduling(self) -> None:
@@ -257,6 +264,12 @@ class Supervisor:
             self.m.release_gate(self.id)
         start_requested, self._start_requested = self._start_requested, False
         restart_requested, self._restart_requested = self._restart_requested, False
+        lost_gpus, self._lost_gpus = self._lost_gpus, None
+
+        if lost_gpus and status in RESERVING and status is not S.STOPPING:
+            await self.gpu_lost(lost_gpus)
+            self.m.capacity_changed()
+            return 0.0
 
         if inst.desired_state == DesiredState.STOPPED:
             return await self._converge_stopped(inst, status)

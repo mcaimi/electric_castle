@@ -49,12 +49,21 @@ def looks_like_uuid(value: str) -> bool:
     return bool(_UUID_RE.match(value))
 
 
+def is_mig_uuid(value: str) -> bool:
+    return value.startswith("MIG-")
+
+
 class GpuRequest(BaseModel):
     """How much GPU an instance needs.
 
     ``fraction``: share GPUs; each of ``count`` GPUs gives ``memory_fraction`` of its total memory
     (or ``memory_gib``). ``whole``: ``count`` dedicated GPUs; ``utilization`` overrides the
     configured ``--gpu-memory-utilization``. ``count > 1`` means tensor parallelism.
+
+    ``mig_profile`` asks for one NVIDIA MIG slice of that profile (``"3g.40gb"``) or of any
+    profile (``"any"``); both modes then apply within the slice. Without it, only full GPUs are
+    candidates unless ``pin_uuids`` names a ``MIG-`` slice. A process can use a single slice, so
+    MIG requests have ``count == 1``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -66,6 +75,15 @@ class GpuRequest(BaseModel):
     utilization: float | None = Field(default=None, gt=0, le=1)
     pin_uuids: list[str] | None = Field(default=None, description="Place only on these GPUs.")
     vendor: GpuVendor | None = None
+    mig_profile: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9][a-z0-9.+]{0,31}$",
+        description='MIG slice profile such as "3g.40gb", or "any".',
+    )
+
+    @property
+    def wants_mig(self) -> bool:
+        return self.mig_profile is not None or any(map(is_mig_uuid, self.pin_uuids or ()))
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -78,6 +96,13 @@ class GpuRequest(BaseModel):
             raise ValueError("whole mode does not take memory_fraction or memory_gib")
         if self.pin_uuids is not None and len(set(self.pin_uuids)) != self.count:
             raise ValueError("pin_uuids must list exactly `count` distinct GPUs")
+        if self.wants_mig:
+            if self.count != 1:
+                raise ValueError("a MIG request uses exactly one slice (count must be 1)")
+            if self.pin_uuids is not None and not all(map(is_mig_uuid, self.pin_uuids)):
+                raise ValueError("pin_uuids cannot mix MIG slices and full GPUs")
+            if self.vendor not in (None, "nvidia", "fake"):
+                raise ValueError("MIG slices exist on NVIDIA GPUs only")
         return self
 
 

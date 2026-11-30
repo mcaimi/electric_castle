@@ -15,6 +15,10 @@ from electric_castle.domain.gpu import GpuProcessUsage, GpuSample
 
 log = structlog.get_logger(__name__)
 
+# Idle MIG slices report a few MiB in use; beyond this, memory without processes means the driver
+# is not showing them (usually missing privileges).
+_MIG_UNATTRIBUTED_BYTES = 1024**3
+
 
 @dataclass
 class GpuTelemetry:
@@ -38,6 +42,7 @@ class GpuSampler:
         self.interval_s = interval_s
         self.telemetry = GpuTelemetry()
         self._task: asyncio.Task[None] | None = None
+        self._warned_mig_processes = False
 
     async def sample_once(self) -> None:
         """Take one sample. Failures are logged and leave the previous telemetry in place."""
@@ -57,6 +62,27 @@ class GpuSampler:
             processes=dict(by_gpu),
             updated_at=datetime.now(UTC),
         )
+        self._check_mig_processes(samples, by_gpu)
+
+    def _check_mig_processes(
+        self, samples: list[GpuSample], by_gpu: dict[str, list[GpuProcessUsage]]
+    ) -> None:
+        if self._warned_mig_processes:
+            return
+        hidden = [
+            s.uuid
+            for s in samples
+            if s.uuid.startswith("MIG-")
+            and s.memory_used_bytes > _MIG_UNATTRIBUTED_BYTES
+            and not by_gpu.get(s.uuid)
+        ]
+        if hidden:
+            self._warned_mig_processes = True
+            log.warning(
+                "MIG slices use memory but list no processes; the GPU release wait cannot work "
+                "on them. Run with the privileges NVML needs for per-process data.",
+                gpus=hidden,
+            )
 
     async def _run(self) -> None:
         while True:

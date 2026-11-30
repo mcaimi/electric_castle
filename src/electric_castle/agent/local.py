@@ -48,7 +48,9 @@ class LocalNodeAgent:
 
     # -- GPUs -------------------------------------------------------------------------------
 
-    async def inventory(self) -> NodeInventory:
+    async def inventory(self, rescan: bool = False) -> NodeInventory:
+        if rescan:
+            await asyncio.to_thread(self.gpu.rescan)
         devices = await asyncio.to_thread(self.gpu.list_devices)
         return NodeInventory(
             node_id=self._node_id,

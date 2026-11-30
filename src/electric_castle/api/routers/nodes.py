@@ -31,7 +31,8 @@ class NodeView(BaseModel):
     status: str
     gpu_vendor: str | None
     agent_url: str | None = Field(description="Null for the node the manager runs on.")
-    gpu_count: int
+    gpu_count: int = Field(description="Physical GPUs present, including those in MIG mode.")
+    mig_slice_count: int = Field(description="MIG slices present.")
     instance_count: int
     profiles: list[ProfileView]
     first_seen: datetime
@@ -63,13 +64,16 @@ def _profiles(request: Request, node_id: str) -> list[ProfileView]:
 
 
 async def _views(request: Request, session: SessionDep, nodes: list[Node]) -> list[NodeView]:
-    gpu_counts = dict(
-        (
+    counts: dict[tuple[str, str], int] = {
+        (node_id, kind): int(count)
+        for node_id, kind, count in (
             await session.execute(
-                select(Gpu.node_id, func.count()).where(Gpu.present).group_by(Gpu.node_id)
+                select(Gpu.node_id, Gpu.kind, func.count())
+                .where(Gpu.present)
+                .group_by(Gpu.node_id, Gpu.kind)
             )
         ).all()
-    )
+    }
     instance_counts = dict(
         (
             await session.execute(select(Instance.node_id, func.count()).group_by(Instance.node_id))
@@ -82,7 +86,8 @@ async def _views(request: Request, session: SessionDep, nodes: list[Node]) -> li
             status=n.status,
             gpu_vendor=n.gpu_vendor,
             agent_url=n.agent_url,
-            gpu_count=int(gpu_counts.get(n.id, 0)),
+            gpu_count=counts.get((n.id, "gpu"), 0),
+            mig_slice_count=counts.get((n.id, "mig"), 0),
             instance_count=int(instance_counts.get(n.id, 0)),
             profiles=_profiles(request, n.id),
             first_seen=n.first_seen,

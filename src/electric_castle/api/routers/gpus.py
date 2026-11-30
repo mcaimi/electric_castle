@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
@@ -10,9 +11,11 @@ from pydantic import BaseModel, Field
 from electric_castle.api.auth import scoped
 from electric_castle.api.deps import SessionDep, TelemetryDep
 from electric_castle.api.errors import ApiError, ErrorResponse
+from electric_castle.controller.inventory import InventorySync
 from electric_castle.db.models import Gpu
 from electric_castle.db.repo import GpuRepo, ReservationRepo, ReservationView
-from electric_castle.domain.gpu import GpuSample
+from electric_castle.domain.gpu import DeviceKind, GpuSample
+from electric_castle.gpu.base import GpuProviderError
 from electric_castle.metrics.collector import MetricsCollector, foreign_memory
 from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
@@ -61,8 +64,13 @@ class GpuView(BaseModel):
     name: str
     pci_bus_id: str
     memory_total_bytes: int
-    mig_enabled: bool
-    present: bool = Field(description="False when the GPU was not detected at the last startup.")
+    mig_enabled: bool = Field(description="The GPU is in MIG mode; its slices are listed apart.")
+    kind: DeviceKind = Field(description="`gpu` for a physical GPU, `mig` for a MIG slice.")
+    parent_uuid: str | None = Field(description="For a MIG slice, the GPU it belongs to.")
+    mig_profile: str | None = Field(description='For a MIG slice, its profile ("3g.40gb").')
+    present: bool = Field(
+        description="False when the GPU was not detected at the last inventory sync."
+    )
     first_seen: datetime
     last_seen: datetime
     reserved_fraction: float = Field(description="Sum of memory fractions reserved by instances.")
@@ -95,6 +103,9 @@ def _view(
         pci_bus_id=row.pci_bus_id,
         memory_total_bytes=row.memory_total_bytes,
         mig_enabled=row.mig_enabled,
+        kind=cast(DeviceKind, row.kind),
+        parent_uuid=row.parent_uuid,
+        mig_profile=row.mig_profile,
         present=row.present,
         first_seen=row.first_seen,
         last_seen=row.last_seen,
@@ -131,12 +142,40 @@ async def list_gpus(
     request: Request,
     session: SessionDep,
     telemetry: TelemetryDep,
-    node_id: str | None = Query(default=None, description="Only GPUs of this node."),
+    node_id: Annotated[str | None, Query(description="Only GPUs of this node.")] = None,
+    kind: Annotated[DeviceKind | None, Query(description="Only GPUs or only MIG slices.")] = None,
+    parent_uuid: Annotated[str | None, Query(description="Only slices of this GPU.")] = None,
 ) -> GpuList:
-    rows = await GpuRepo(session).list_all(node_id=node_id)
+    rows = await GpuRepo(session).list_all(node_id=node_id, kind=kind, parent_uuid=parent_uuid)
     held = await _reservations(session)
     foreign = _foreign(request, telemetry)
     return GpuList(items=[_view(r, telemetry, held.get(r.uuid, []), foreign) for r in rows])
+
+
+class GpuRescanResult(BaseModel):
+    added: list[str] = Field(description="Devices seen for the first time.")
+    returned: list[str] = Field(description="Devices known from before that are present again.")
+    missing: list[str] = Field(description="Devices no longer reported; marked not present.")
+
+
+@router.post(
+    "/rescan",
+    name="rescan",
+    summary="Re-enumerate GPUs",
+    description=(
+        "Ask the vendor library to enumerate devices again and sync the inventory. Use it after "
+        "changing a MIG layout; the periodic resync (`gpu.inventory_resync_s`) does the same."
+    ),
+    **scoped("admin"),
+    responses={503: {"model": ErrorResponse, "description": "Enumeration failed"}},
+)
+async def rescan_gpus(request: Request) -> GpuRescanResult:
+    inventory_sync: InventorySync = request.app.state.inventory_sync
+    try:
+        result = await inventory_sync.sync_once()
+    except GpuProviderError as exc:
+        raise ApiError(503, "gpu_rescan_failed", str(exc)) from exc
+    return GpuRescanResult(added=result.added, returned=result.returned, missing=result.missing)
 
 
 @router.get(

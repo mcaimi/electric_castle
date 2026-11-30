@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from types import ModuleType
@@ -14,12 +15,21 @@ from electric_castle.gpu.base import GpuProvider, GpuProviderError, cuda_visibil
 
 T = TypeVar("T")
 
+_MIG_NAME_RE = re.compile(r"\bMIG\s+(\S+)\s*$")
+
 
 def _text(value: str | bytes) -> str:
     return value.decode() if isinstance(value, bytes) else value
 
 
 class NvmlProvider(GpuProvider):
+    """NVIDIA GPUs and MIG slices.
+
+    A GPU in MIG mode is listed with ``mig_enabled`` and followed by its slices, each a device of
+    its own. Slices report memory only. The parent keeps power and temperature, and its process
+    list is reported without memory figures so slice memory is not counted twice.
+    """
+
     vendor = "nvidia"
 
     def __init__(self) -> None:
@@ -72,7 +82,45 @@ class NvmlProvider(GpuProvider):
                 mig_enabled=self._mig_enabled(handle),
             )
             result.append((device, handle))
+            if device.mig_enabled:
+                result.extend(self._enumerate_mig(device, handle))
         return result
+
+    def _enumerate_mig(self, parent: GpuDevice, handle: Any) -> list[tuple[GpuDevice, Any]]:
+        nvml = self.nvml
+        result = []
+        for slot in range(nvml.nvmlDeviceGetMaxMigDeviceCount(handle)):
+            try:
+                mig = nvml.nvmlDeviceGetMigDeviceHandleByIndex(handle, slot)
+            except nvml.NVMLError:
+                continue  # unused slot
+            name = _text(nvml.nvmlDeviceGetName(mig))
+            memory_total = int(nvml.nvmlDeviceGetMemoryInfo(mig).total)
+            device = GpuDevice(
+                uuid=_text(nvml.nvmlDeviceGetUUID(mig)),
+                index=parent.index,
+                vendor="nvidia",
+                name=name,
+                pci_bus_id=parent.pci_bus_id,
+                memory_total_bytes=memory_total,
+                kind="mig",
+                parent_uuid=parent.uuid,
+                mig_profile=self._mig_profile(mig, name),
+                mig_gi_id=self._optional(nvml.nvmlDeviceGetGpuInstanceId, mig),
+                mig_ci_id=self._optional(nvml.nvmlDeviceGetComputeInstanceId, mig),
+            )
+            result.append((device, mig))
+        return result
+
+    def _mig_profile(self, mig: Any, name: str) -> str:
+        """``3g.40gb`` style profile: from the device name, else from its attributes."""
+        if match := _MIG_NAME_RE.search(name):
+            return match.group(1)
+        attrs = self._optional(self.nvml.nvmlDeviceGetAttributes, mig)
+        if attrs is not None:
+            gib = round(attrs.memorySizeMB / 1024)
+            return f"{attrs.gpuInstanceSliceCount}g.{gib}gb"
+        return "unknown"
 
     def _optional(self, fn: Callable[..., T], *args: Any) -> T | None:
         try:
@@ -83,6 +131,12 @@ class NvmlProvider(GpuProvider):
     def _mig_enabled(self, handle: Any) -> bool:
         mode = self._optional(self.nvml.nvmlDeviceGetMigMode, handle)
         return bool(mode and mode[0])
+
+    def rescan(self) -> None:
+        try:
+            self._handles = self._enumerate()
+        except self.nvml.NVMLError as exc:
+            raise GpuProviderError(f"NVML device enumeration failed: {exc}") from exc
 
     def list_devices(self) -> list[GpuDevice]:
         return [device for device, _ in self._handles]
@@ -96,10 +150,16 @@ class NvmlProvider(GpuProvider):
                 memory = nvml.nvmlDeviceGetMemoryInfo(handle)
             except nvml.NVMLError as exc:
                 raise GpuProviderError(f"cannot read memory of {device.uuid}: {exc}") from exc
-            rates = self._optional(nvml.nvmlDeviceGetUtilizationRates, handle)
-            util = None if rates is None else rates.gpu
-            power_mw = self._optional(nvml.nvmlDeviceGetPowerUsage, handle)
-            temp = self._optional(nvml.nvmlDeviceGetTemperature, handle, nvml.NVML_TEMPERATURE_GPU)
+            if device.is_mig:
+                # Not supported on MIG handles; power and temperature belong to the parent.
+                util = power_mw = temp = None
+            else:
+                rates = self._optional(nvml.nvmlDeviceGetUtilizationRates, handle)
+                util = None if rates is None else rates.gpu
+                power_mw = self._optional(nvml.nvmlDeviceGetPowerUsage, handle)
+                temp = self._optional(
+                    nvml.nvmlDeviceGetTemperature, handle, nvml.NVML_TEMPERATURE_GPU
+                )
             samples.append(
                 GpuSample(
                     uuid=device.uuid,
@@ -119,7 +179,7 @@ class NvmlProvider(GpuProvider):
         for device, handle in self._handles:
             procs = self._optional(nvml.nvmlDeviceGetComputeRunningProcesses, handle)
             for proc in procs or []:
-                used = getattr(proc, "usedGpuMemory", None)
+                used = None if device.mig_enabled else getattr(proc, "usedGpuMemory", None)
                 usage.append(
                     GpuProcessUsage(
                         pid=int(proc.pid),

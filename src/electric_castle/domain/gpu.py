@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 GpuVendor = Literal["nvidia", "amd", "apple", "fake"]
+DeviceKind = Literal["gpu", "mig"]
 
 
 class GpuDevice(BaseModel):
-    """A physical GPU as reported by the vendor library."""
+    """A schedulable device as reported by the vendor library.
+
+    ``kind="gpu"`` is a physical GPU. ``kind="mig"`` is a MIG slice of the GPU ``parent_uuid``:
+    it carries the parent's ``index`` and ``pci_bus_id`` and is addressed by its own UUID.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -22,6 +27,29 @@ class GpuDevice(BaseModel):
     pci_bus_id: str
     memory_total_bytes: int = Field(ge=0)
     mig_enabled: bool = False
+    kind: DeviceKind = "gpu"
+    parent_uuid: str | None = None
+    mig_profile: str | None = None
+    mig_gi_id: int | None = None
+    mig_ci_id: int | None = None
+
+    @model_validator(mode="after")
+    def _consistent_kind(self) -> Self:
+        if self.kind == "mig":
+            if self.parent_uuid is None or self.mig_profile is None:
+                raise ValueError("a MIG slice needs parent_uuid and mig_profile")
+            if self.mig_enabled:
+                raise ValueError("a MIG slice cannot itself have MIG enabled")
+        elif any(
+            v is not None
+            for v in (self.parent_uuid, self.mig_profile, self.mig_gi_id, self.mig_ci_id)
+        ):
+            raise ValueError("MIG fields apply to kind='mig' only")
+        return self
+
+    @property
+    def is_mig(self) -> bool:
+        return self.kind == "mig"
 
 
 class GpuSample(BaseModel):

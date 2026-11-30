@@ -60,6 +60,13 @@ class Gpu(Base):
     pci_bus_id: Mapped[str] = mapped_column(String(64))
     memory_total_bytes: Mapped[int] = mapped_column(BigInteger)
     mig_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(8), default="gpu", server_default="gpu")
+    # Plain column, not a foreign key: slices and parents are synced together and a vanished
+    # parent must not block marking its slices absent.
+    parent_uuid: Mapped[str | None] = mapped_column(String(128), index=True, default=None)
+    mig_profile: Mapped[str | None] = mapped_column(String(32), default=None)
+    mig_gi_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    mig_ci_id: Mapped[int | None] = mapped_column(Integer, default=None)
     present: Mapped[bool] = mapped_column(Boolean, default=True)
     first_seen: Mapped[datetime] = mapped_column(UTCDateTime())
     last_seen: Mapped[datetime] = mapped_column(UTCDateTime())
