@@ -7,7 +7,6 @@ electric_castle ships as a base image plus one image per GPU backend:
 | `Containerfile.base` | `electric-castle-base` | Python, uv, electric_castle in `/opt/venv`, no GPU extras, no entrypoint |
 | `Containerfile.nvidia` | `electric-castle-nvidia` | base + `nvidia` extra (`nvidia-ml-py`) |
 | `Containerfile.amd` | `electric-castle-amd` | base + `amd` extra (`amdsmi`) |
-| `Containerfile.apple` | `electric-castle-apple` | base + `apple` extra (installs nothing on Linux, see [Apple](#apple-silicon)) |
 
 The images do **not** contain vLLM. vLLM installations are mounted into the container as
 volumes and referenced from runtime profiles, so electric_castle and vLLM can be upgraded
@@ -24,7 +23,6 @@ Build the base image first, then the variant you need:
 podman build -f Containerfile.base   -t electric-castle-base .
 podman build -f Containerfile.nvidia -t electric-castle-nvidia .
 podman build -f Containerfile.amd    -t electric-castle-amd .
-podman build -f Containerfile.apple  -t electric-castle-apple .
 ```
 
 The variants start `FROM localhost/electric-castle-base:latest`, which is how podman names
@@ -167,9 +165,7 @@ the whole GPU (`nvidia.com/gpu=all`) or specific MIG devices as listed by
 ### Apple Silicon
 
 The `apple` extra (`actop`, `pyobjc-framework-metal`) only installs on macOS, and
-containers on a Mac run in a Linux VM without Metal access. `electric-castle-apple` is
-therefore a CPU-only image, useful for exercising the API with `[gpu] provider = "fake"`.
-For real Apple Silicon GPUs, run electric_castle natively.
+containers on a Mac run in a Linux VM without Metal access. For real Apple Silicon GPUs, run electric_castle natively.
 
 ## Mounting vLLM installations
 
