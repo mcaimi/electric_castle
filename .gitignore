@@ -1,6 +1,3 @@
-# Project documentation is kept local and never committed
-docs/
-
 # Python
 __pycache__/
 *.py[cod]
