@@ -1,11 +1,48 @@
-# electric_castle
+# Electric Castle
 
-Manager and REST API for vLLM instances running on shared GPUs.
+Manager and REST API for vLLM instances running on shared GPUs. Run LLMs on local GPUs, share GPUs across instances, expose OpenAI-compatible inference endpoints.
+
+## Purpose
+
+AI Inference is expensive, especially for small-to-medium deployments that do not need extreme scale. GPUs are premium resources and usage needs to be maximised.
+
+Plus, in many enviroments, simplicity still wins over enterprise features: this project aims to be a simple solution to a seemingly hard problem: expose LLMs to application in a straightforward way.
+
+Key drivers:
+
+- Easy, small-to-medium sized deployment on Linux servers: manage the lifecycle of one or more models on shared GPUs effortlessly via API
+- LLM deployments are mostly static, so no overengineering in the management machinery is needed. Especially for single multi-gpu linux nodes.
+
+These are naturally followed by the last key driver:
+
+- No Kubernetes, **never**. Performant inference is hard enough without having to manage a big cluster which for many use cases is overkill.
+
+## A word of caution
+
+This project aims to support Linux machines with these configurations:
+
+1- NVIDIA
+
+- Single NVIDIA Cards on Single Nodes
+- Multiple NVIDIA Cards on Single Nodes
+- NVIDIA Cards with MIG (Single/Multiple per Node)
+
+2- AMD
+
+- Single and Multiple AMD Accelerators on Linux Nodes
+
+3- Apple Metal devices (for development purposes currently)
+
+4- Fake Devices (used in synthetic tests)
+
+I currently **do not own** any NVIDIA or AMD card, so I tested only the Apple backend on real hardware.
 
 ## Requirements
 
 - Python 3.12
 - [uv](https://docs.astral.sh/uv/)
+- A fairly recent Linux distribution (arch, fedora, debian... you choose)
+- Accelerator cards for any real work
 
 ## Quick start
 
@@ -350,6 +387,22 @@ Install `vllm-metal` as a backend:
 ```bash
 brew tap vllm-project/vllm-metal https://github.com/vllm-project/vllm-metal
 brew install vllm-project/vllm-metal/vllm-metal
+```
+
+then install the `apple` extra via uv:
+
+```bash
+uv sync --extra apple
+```
+
+and add the runtime to the configuration:
+
+```toml
+
+[runtime.profiles.apple]
+vllm_executable = "/opt/homebrew/bin/vllm"
+env = { HF_HOME = "/models/hf" }
+
 ```
 
 ## License
