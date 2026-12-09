@@ -107,3 +107,28 @@ class HealthResult(BaseModel):
     ok: bool
     status_code: int | None = None
     error: str | None = None
+
+
+class ProfileStatus(BaseModel):
+    """Result of probing a configured vLLM runtime profile."""
+
+    name: str
+    vllm_executable: str
+    version: str | None
+    error: str | None
+
+
+CacheSource = Literal["HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME", "default"]
+
+
+class CachedRevision(BaseModel):
+    commit: str
+    refs: list[str] = Field(description='Refs pointing at this commit, such as "main".')
+    last_modified: datetime
+
+
+class CachedModel(BaseModel):
+    repo_id: str
+    size_bytes: int = Field(description="On-disk size, counting files shared by revisions once.")
+    last_modified: datetime
+    revisions: list[CachedRevision]

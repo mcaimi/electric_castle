@@ -2,24 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from electric_castle.agent.base import AgentError, NodeAgent
 from electric_castle.api.auth import scoped
 from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.config import RuntimeProfile
 from electric_castle.controller.runtimes import RuntimeProber
-from electric_castle.runtime.command import build_env
-from electric_castle.runtime.hf_cache import (
-    CachedModel,
-    CacheSource,
-    resolve_hub_cache,
-    scan_models,
-)
+from electric_castle.domain.runtime import CachedModel, CacheSource
 
 router = APIRouter(prefix="/runtimes", tags=["runtimes"])
 
@@ -59,6 +52,10 @@ class RuntimeModels(BaseModel):
     items: list[CachedModel]
 
 
+def _agent(request: Request) -> NodeAgent:
+    return request.app.state.agent
+
+
 def _summary(request: Request, name: str, profile: RuntimeProfile) -> RuntimeSummary:
     prober: RuntimeProber | None = getattr(request.app.state, "runtime_prober", None)
     status = prober.status.get(name) if prober else None
@@ -81,10 +78,6 @@ def _profile(request: Request, name: str) -> RuntimeProfile:
     if profile is None:
         raise ApiError(404, "runtime_not_found", f"runtime {name!r} not found", {"name": name})
     return profile
-
-
-def _hub_cache(profile: RuntimeProfile) -> tuple[Path, CacheSource]:
-    return resolve_hub_cache(build_env(profile, visibility_env={}))
 
 
 @router.get("", name="list", summary="List runtimes", **scoped("read"))
@@ -131,7 +124,10 @@ async def rescan_runtime(name: str, request: Request) -> RuntimeSummary:
 @router.get("/{name}", name="get", summary="Get a runtime", **scoped("read"), responses=NOT_FOUND)
 async def get_runtime(name: str, request: Request) -> RuntimeDetail:
     profile = _profile(request, name)
-    cache_dir, source = _hub_cache(profile)
+    try:
+        cache_dir, source = _agent(request).hub_cache(name)
+    except AgentError as exc:
+        raise ApiError(404, "runtime_not_found", str(exc), {"name": name}) from exc
     return RuntimeDetail(
         **_summary(request, name, profile).model_dump(),
         hf_cache_dir=str(cache_dir),
@@ -163,7 +159,16 @@ async def get_runtime_env(name: str, request: Request) -> RuntimeEnv:
     responses=NOT_FOUND,
 )
 async def list_runtime_models(name: str, request: Request) -> RuntimeModels:
-    cache_dir, _source = _hub_cache(_profile(request, name))
-    exists = await asyncio.to_thread(cache_dir.is_dir)
-    models = await asyncio.to_thread(scan_models, cache_dir) if exists else []
-    return RuntimeModels(runtime=name, cache_dir=str(cache_dir), cache_exists=exists, items=models)
+    _profile(request, name)
+    agent = _agent(request)
+    try:
+        cache_dir, _source = agent.hub_cache(name)
+        models = await agent.list_hub_models(name)
+    except AgentError as exc:
+        raise ApiError(404, "runtime_not_found", str(exc), {"name": name}) from exc
+    return RuntimeModels(
+        runtime=name,
+        cache_dir=str(cache_dir),
+        cache_exists=cache_dir.is_dir(),
+        items=models,
+    )

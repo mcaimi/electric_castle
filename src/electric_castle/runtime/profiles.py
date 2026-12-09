@@ -5,19 +5,11 @@ from __future__ import annotations
 import os
 import subprocess
 
-from pydantic import BaseModel
-
 from electric_castle.config import RuntimeProfile
+from electric_castle.domain.runtime import ProfileStatus
 from electric_castle.runtime.command import build_env
 
 VERSION_TIMEOUT_S = 120.0
-
-
-class ProfileStatus(BaseModel):
-    name: str
-    vllm_executable: str
-    version: str | None
-    error: str | None
 
 
 def probe_profile(name: str, profile: RuntimeProfile) -> ProfileStatus:

@@ -5,15 +5,19 @@ Arguments and results are pydantic models so the same contract can be served ove
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol
 
 from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, NodeInventory
 from electric_castle.domain.metrics import VllmStats
 from electric_castle.domain.runtime import (
+    CachedModel,
+    CacheSource,
     ExitInfo,
     HealthResult,
     LaunchRequest,
     ProcessUsage,
+    ProfileStatus,
     RuntimeHandle,
     RuntimeState,
 )
@@ -36,6 +40,20 @@ class NodeAgent(Protocol):
     async def gpu_process_usage(self) -> list[GpuProcessUsage]: ...
 
     def has_profile(self, name: str) -> bool: ...
+
+    def profile_names(self) -> list[str]: ...
+
+    async def probe_runtime(self, name: str) -> ProfileStatus:
+        """Run ``vllm --version`` for a configured profile."""
+        ...
+
+    def hub_cache(self, name: str) -> tuple[Path, CacheSource]:
+        """Hugging Face hub cache path for a runtime profile."""
+        ...
+
+    async def list_hub_models(self, name: str) -> list[CachedModel]:
+        """Models in the profile's hub cache; empty when the cache directory is missing."""
+        ...
 
     async def launch(self, req: LaunchRequest) -> RuntimeHandle: ...
 

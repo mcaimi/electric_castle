@@ -8,6 +8,7 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
+from electric_castle.agent.base import AgentError
 from electric_castle.api.auth import scoped
 from electric_castle.api.deps import SessionDep, TelemetryDep
 from electric_castle.api.errors import ApiError, ErrorResponse
@@ -15,7 +16,6 @@ from electric_castle.controller.inventory import InventorySync
 from electric_castle.db.models import Gpu
 from electric_castle.db.repo import GpuRepo, ReservationRepo, ReservationView
 from electric_castle.domain.gpu import DeviceKind, GpuSample, GpuTelemetry
-from electric_castle.gpu.base import GpuProviderError
 from electric_castle.metrics.collector import MetricsCollector, foreign_memory
 
 router = APIRouter(prefix="/gpus", tags=["gpus"])
@@ -172,7 +172,7 @@ async def rescan_gpus(request: Request) -> GpuRescanResult:
     inventory_sync: InventorySync = request.app.state.inventory_sync
     try:
         result = await inventory_sync.sync_once()
-    except GpuProviderError as exc:
+    except AgentError as exc:
         raise ApiError(503, "gpu_rescan_failed", str(exc)) from exc
     return GpuRescanResult(added=result.added, returned=result.returned, missing=result.missing)
 

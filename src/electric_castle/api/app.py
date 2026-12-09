@@ -142,7 +142,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         collector.start()
         stack.push_async_callback(collector.stop)
 
-        prober = RuntimeProber(sessionmaker, settings.runtime.profiles)
+        prober = RuntimeProber(sessionmaker, agent)
         app.state.runtime_prober = prober
         profile_task = asyncio.create_task(_probe_profiles(prober), name="profile-probe")
         stack.push_async_callback(_cancel, profile_task)

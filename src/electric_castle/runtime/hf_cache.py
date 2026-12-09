@@ -11,26 +11,10 @@ import stat
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, Field
-
-CacheSource = Literal["HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME", "default"]
+from electric_castle.domain.runtime import CachedModel, CachedRevision, CacheSource
 
 MODEL_PREFIX = "models--"
-
-
-class CachedRevision(BaseModel):
-    commit: str
-    refs: list[str] = Field(description='Refs pointing at this commit, such as "main".')
-    last_modified: datetime
-
-
-class CachedModel(BaseModel):
-    repo_id: str
-    size_bytes: int = Field(description="On-disk size, counting files shared by revisions once.")
-    last_modified: datetime
-    revisions: list[CachedRevision]
 
 
 def resolve_hub_cache(env: Mapping[str, str]) -> tuple[Path, CacheSource]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+from pathlib import Path
 
 import httpx
 
@@ -12,11 +13,14 @@ from electric_castle.config import RuntimeSettings
 from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, NodeInventory
 from electric_castle.domain.metrics import VllmStats
 from electric_castle.domain.runtime import (
+    CachedModel,
+    CacheSource,
     ExitInfo,
     HealthResult,
     LaunchRequest,
     LaunchSpec,
     ProcessUsage,
+    ProfileStatus,
     RuntimeHandle,
     RuntimeState,
 )
@@ -24,6 +28,8 @@ from electric_castle.gpu.base import GpuProvider, GpuProviderError
 from electric_castle.metrics.vllm_scraper import parse_vllm_metrics
 from electric_castle.runtime.base import RuntimeBackend, RuntimeLaunchError
 from electric_castle.runtime.command import CommandError, build_env, build_vllm_argv
+from electric_castle.runtime.hf_cache import resolve_hub_cache, scan_models
+from electric_castle.runtime.profiles import probe_profile
 
 _WILDCARD_HOSTS = {"0.0.0.0", "::", ""}
 
@@ -49,9 +55,12 @@ class LocalNodeAgent:
     # -- GPUs -------------------------------------------------------------------------------
 
     async def inventory(self, rescan: bool = False) -> NodeInventory:
-        if rescan:
-            await asyncio.to_thread(self.gpu.rescan)
-        devices = await asyncio.to_thread(self.gpu.list_devices)
+        try:
+            if rescan:
+                await asyncio.to_thread(self.gpu.rescan)
+            devices = await asyncio.to_thread(self.gpu.list_devices)
+        except GpuProviderError as exc:
+            raise AgentError(str(exc)) from exc
         return NodeInventory(
             node_id=self._node_id,
             hostname=socket.gethostname(),
@@ -60,15 +69,45 @@ class LocalNodeAgent:
         )
 
     async def gpu_samples(self) -> list[GpuSample]:
-        return await asyncio.to_thread(self.gpu.sample)
+        try:
+            return await asyncio.to_thread(self.gpu.sample)
+        except GpuProviderError as exc:
+            raise AgentError(str(exc)) from exc
 
     async def gpu_process_usage(self) -> list[GpuProcessUsage]:
-        return await asyncio.to_thread(self.gpu.process_usage)
+        try:
+            return await asyncio.to_thread(self.gpu.process_usage)
+        except GpuProviderError as exc:
+            raise AgentError(str(exc)) from exc
 
-    # -- processes --------------------------------------------------------------------------
+    # -- runtimes ---------------------------------------------------------------------------
 
     def has_profile(self, name: str) -> bool:
         return name in self.runtime.profiles
+
+    def profile_names(self) -> list[str]:
+        return sorted(self.runtime.profiles)
+
+    async def probe_runtime(self, name: str) -> ProfileStatus:
+        profile = self.runtime.profiles.get(name)
+        if profile is None:
+            raise AgentError(f"unknown runtime profile {name!r}")
+        return await asyncio.to_thread(probe_profile, name, profile)
+
+    def hub_cache(self, name: str) -> tuple[Path, CacheSource]:
+        profile = self.runtime.profiles.get(name)
+        if profile is None:
+            raise AgentError(f"unknown runtime profile {name!r}")
+        return resolve_hub_cache(build_env(profile, visibility_env={}))
+
+    async def list_hub_models(self, name: str) -> list[CachedModel]:
+        cache_dir, _source = self.hub_cache(name)
+        exists = await asyncio.to_thread(cache_dir.is_dir)
+        if not exists:
+            return []
+        return await asyncio.to_thread(scan_models, cache_dir)
+
+    # -- processes --------------------------------------------------------------------------
 
     def _probe_host(self) -> str:
         host = self.runtime.instance_bind_host
