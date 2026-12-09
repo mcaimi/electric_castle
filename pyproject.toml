@@ -1,6 +1,6 @@
 [project]
 name = "electric-castle"
-version = "0.1.0"
+version = "1.0.0"
 description = "Manager and REST API for vLLM instances on shared GPUs"
 readme = "README.md"
 authors = [
