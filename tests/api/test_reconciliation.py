@@ -33,7 +33,7 @@ async def manager(settings: Settings) -> AsyncIterator[tuple[FastAPI, httpx.Asyn
     """Run one manager lifetime. Exiting leaves instance processes running."""
     app = create_app(settings)
     async with LifespanManager(app):
-        config = app.state.manager.config
+        config = app.state.ec.manager.config
         config.tick_s = 0.05
         config.schedule_retry_s = 0.2
         async with httpx.AsyncClient(

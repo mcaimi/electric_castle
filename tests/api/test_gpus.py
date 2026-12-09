@@ -30,10 +30,10 @@ async def test_filter_by_node(client: httpx.AsyncClient) -> None:
 
 async def test_get_gpu_with_live_processes(client: httpx.AsyncClient, running_app: FastAPI) -> None:
     app = running_app
-    fake: FakeProvider = app.state.agent.gpu
+    fake: FakeProvider = app.state.ec.agent.gpu
     fake.set_process_usage(4242, "GPU-fake-0001", 20 * GIB)
     fake.set_utilization("GPU-fake-0001", 0.75)
-    await app.state.gpu_sampler.sample_once()
+    await app.state.ec.gpu_sampler.sample_once()
 
     r = await client.get("/api/v1/gpus/GPU-fake-0001")
     assert r.status_code == 200

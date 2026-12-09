@@ -175,7 +175,7 @@ async def test_launch_failure(client: httpx.AsyncClient, running_app: FastAPI) -
 
     from electric_castle.config import RuntimeProfile
 
-    running_app.state.agent.runtime.profiles["broken"] = RuntimeProfile(
+    running_app.state.ec.agent.runtime.profiles["broken"] = RuntimeProfile(
         vllm_executable=Path("/nonexistent/vllm")
     )
     await client.post("/api/v1/instances", json=spec("broken", runtime_profile="broken"))

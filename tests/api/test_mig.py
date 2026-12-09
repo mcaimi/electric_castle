@@ -36,7 +36,7 @@ def settings(settings: Settings) -> Settings:
 
 
 def _fake(app: FastAPI) -> FakeProvider:
-    fake: FakeProvider = app.state.agent.gpu
+    fake: FakeProvider = app.state.ec.agent.gpu
     return fake
 
 
@@ -143,7 +143,7 @@ async def test_vanished_slice_fails_its_instance(
 
 
 async def test_periodic_resync(client: httpx.AsyncClient, running_app: FastAPI) -> None:
-    sync = running_app.state.inventory_sync
+    sync = running_app.state.ec.inventory_sync
     sync.interval_s = 0.05
     sync.start()
     _fake(running_app).reconfigure_mig(0, [])  # MIG mode off

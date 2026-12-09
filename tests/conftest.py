@@ -90,19 +90,19 @@ def app(settings: Settings) -> FastAPI:
 @pytest.fixture
 async def running_app(app: FastAPI) -> AsyncIterator[FastAPI]:
     async with LifespanManager(app):
-        config = app.state.manager.config
+        config = app.state.ec.manager.config
         config.tick_s = 0.05
         config.schedule_retry_s = 0.2
         config.idle_s = 1.0
         yield app
         # Leave no fake vLLM processes behind.
-        for supervisor_id in list(app.state.manager.supervisors):
-            await app.state.manager.request_stop(supervisor_id, 0)
-        for supervisor_id in list(app.state.manager.supervisors):
+        for supervisor_id in list(app.state.ec.manager.supervisors):
+            await app.state.ec.manager.request_stop(supervisor_id, 0)
+        for supervisor_id in list(app.state.ec.manager.supervisors):
             from electric_castle.domain.status import TERMINAL
 
             with contextlib.suppress(TimeoutError):
-                await app.state.manager.wait_for(supervisor_id, TERMINAL, 10)
+                await app.state.ec.manager.wait_for(supervisor_id, TERMINAL, 10)
 
 
 @pytest.fixture

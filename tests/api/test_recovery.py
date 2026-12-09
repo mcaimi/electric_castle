@@ -184,7 +184,7 @@ async def test_stop_waits_for_gpu_memory_release(
 ) -> None:
     await client.post("/api/v1/instances", json=spec("holder"))
     body = await wait_status(client, "holder", "running")
-    fake: FakeProvider = running_app.state.agent.gpu
+    fake: FakeProvider = running_app.state.ec.agent.gpu
     gpu = body["placement"]["gpus"][0]["uuid"]
     pid = body["last_run"]["pid"]
     fake.set_process_usage(pid, gpu, 10 * GIB)  # the driver still lists the dead process
@@ -202,7 +202,7 @@ async def test_gpu_release_timeout_is_recorded(
 ) -> None:
     await client.post("/api/v1/instances", json=spec("leaky"))
     body = await wait_status(client, "leaky", "running")
-    fake: FakeProvider = running_app.state.agent.gpu
+    fake: FakeProvider = running_app.state.ec.agent.gpu
     fake.set_process_usage(body["last_run"]["pid"], body["placement"]["gpus"][0]["uuid"], GIB)
     await client.post("/api/v1/instances/leaky/stop")
     await wait_status(client, "leaky", "stopped", timeout_s=10)

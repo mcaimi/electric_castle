@@ -12,8 +12,8 @@ from .helpers import spec, wait_status
 
 
 async def _collect(app: FastAPI) -> None:
-    await app.state.gpu_sampler.sample_once()
-    await app.state.metrics_collector.collect_once()
+    await app.state.ec.gpu_sampler.sample_once()
+    await app.state.ec.metrics_collector.collect_once()
 
 
 async def test_instance_metrics(client: httpx.AsyncClient, running_app: FastAPI) -> None:
@@ -42,7 +42,7 @@ async def test_gpu_memory_attribution(client: httpx.AsyncClient, running_app: Fa
         json=spec("holder", gpu={"memory_fraction": 0.2, "pin_uuids": ["GPU-fake-0000"]}),
     )
     body = await wait_status(client, "holder", "running")
-    fake: FakeProvider = running_app.state.agent.gpu
+    fake: FakeProvider = running_app.state.ec.agent.gpu
     fake.set_process_usage(body["last_run"]["pid"], "GPU-fake-0000", 5 * GIB)
     fake.set_process_usage(999_999, "GPU-fake-0000", 3 * GIB)  # someone else's process
     await _collect(running_app)

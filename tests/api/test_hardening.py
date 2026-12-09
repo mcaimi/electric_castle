@@ -15,7 +15,7 @@ from .helpers import spec, wait_status
 
 
 async def test_node_start_limit(client: httpx.AsyncClient, running_app: FastAPI) -> None:
-    running_app.state.manager.config.max_concurrent_starts = 1
+    running_app.state.ec.manager.config.max_concurrent_starts = 1
     for i, name in enumerate(("one", "two")):
         await client.post(
             "/api/v1/instances",
@@ -43,7 +43,7 @@ async def test_node_start_limit(client: httpx.AsyncClient, running_app: FastAPI)
 async def test_restart_storm_delays_restarts(
     client: httpx.AsyncClient, anon_client: httpx.AsyncClient, running_app: FastAPI
 ) -> None:
-    config = running_app.state.manager.config
+    config = running_app.state.ec.manager.config
     config.storm_restarts = 3
     config.storm_backoff_s = 60
     restart = {"backoff_base_s": 0.05, "backoff_max_s": 0.1, "max_restarts": 10}
@@ -76,7 +76,7 @@ async def test_restart_storm_delays_restarts(
 
 
 async def test_event_retention(running_app: FastAPI) -> None:
-    sessions = running_app.state.sessionmaker
+    sessions = running_app.state.ec.sessionmaker
     now = datetime.now(UTC)
     async with sessions.begin() as session:
         repo = EventRepo(session)
