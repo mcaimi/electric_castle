@@ -27,8 +27,9 @@ from electric_castle.controller.scheduler import (
 )
 from electric_castle.controller.supervisor import Supervisor
 from electric_castle.db.models import Instance
+from electric_castle.db.mappers import gpu_to_device
 from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, ReservationRepo
-from electric_castle.domain.gpu import GpuDevice, GpuTelemetry
+from electric_castle.domain.gpu import GpuTelemetry
 from electric_castle.domain.runtime import Placement, RuntimeHandle
 from electric_castle.domain.specs import (
     GpuRequest,
@@ -334,22 +335,7 @@ class InstanceManager:
             agg = reserved[g.uuid]
             result.append(
                 DeviceCapacity(
-                    device=GpuDevice.model_validate(
-                        {
-                            "uuid": g.uuid,
-                            "index": g.index,
-                            "vendor": g.vendor,
-                            "name": g.name,
-                            "pci_bus_id": g.pci_bus_id,
-                            "memory_total_bytes": g.memory_total_bytes,
-                            "mig_enabled": g.mig_enabled,
-                            "kind": g.kind,
-                            "parent_uuid": g.parent_uuid,
-                            "mig_profile": g.mig_profile,
-                            "mig_gi_id": g.mig_gi_id,
-                            "mig_ci_id": g.mig_ci_id,
-                        }
-                    ),
+                    device=gpu_to_device(g),
                     present=g.present,
                     reserved_fraction=agg[0],
                     exclusive=bool(agg[2]),
