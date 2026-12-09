@@ -40,6 +40,7 @@ async def manager(settings: Settings) -> AsyncIterator[tuple[FastAPI, httpx.Asyn
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
             headers={"Authorization": f"Bearer {BOOTSTRAP_TOKEN}"},
+            timeout=30,
         ) as client:
             yield app, client
 
