@@ -63,6 +63,7 @@ The server listens on `0.0.0.0:8800` by default.
 | `POST /api/v1/gpus/rescan` | Re-enumerate devices, for example after changing a MIG layout |
 | `GET /api/v1/nodes` | Nodes with their runtime profiles and vLLM versions |
 | `GET /api/v1/runtimes` | Runtime profiles; `/{name}` details, `/{name}/models` cached Hugging Face models, `/{name}/env` (admin) |
+| `POST /api/v1/runtimes/rescan` | Re-validate runtime profiles (`vllm --version`), for example after upgrading vLLM; `/{name}/rescan` for one |
 | `GET /api/v1/events` | Lifecycle event log |
 | `GET /api/v1/metrics/summary` | GPU and instance resource and serving metrics (JSON) |
 | `GET /api/v1/instances/{ref}/metrics` | Metrics of one instance |
