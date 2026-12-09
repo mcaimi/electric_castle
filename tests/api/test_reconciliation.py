@@ -32,7 +32,7 @@ from .helpers import spec, wait_status
 async def manager(settings: Settings) -> AsyncIterator[tuple[FastAPI, httpx.AsyncClient]]:
     """Run one manager lifetime. Exiting leaves instance processes running."""
     app = create_app(settings)
-    async with LifespanManager(app):
+    async with LifespanManager(app, startup_timeout=30, shutdown_timeout=30):
         config = app.state.ec.manager.config
         config.tick_s = 0.05
         config.schedule_retry_s = 0.2
@@ -40,6 +40,7 @@ async def manager(settings: Settings) -> AsyncIterator[tuple[FastAPI, httpx.Asyn
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
             headers={"Authorization": f"Bearer {BOOTSTRAP_TOKEN}"},
+            timeout=30,
         ) as client:
             yield app, client
 

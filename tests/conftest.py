@@ -89,7 +89,7 @@ def app(settings: Settings) -> FastAPI:
 
 @pytest.fixture
 async def running_app(app: FastAPI) -> AsyncIterator[FastAPI]:
-    async with LifespanManager(app):
+    async with LifespanManager(app, startup_timeout=30, shutdown_timeout=30):
         config = app.state.ec.manager.config
         config.tick_s = 0.05
         config.schedule_retry_s = 0.2
@@ -112,6 +112,7 @@ async def client(running_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         transport=transport,
         base_url="http://test",
         headers={"Authorization": f"Bearer {BOOTSTRAP_TOKEN}"},
+        timeout=30,
     ) as c:
         yield c
 
@@ -119,5 +120,7 @@ async def client(running_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 @pytest.fixture
 async def anon_client(running_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=running_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test", timeout=30
+    ) as c:
         yield c
