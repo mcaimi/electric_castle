@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Query, Response
 
 from electric_castle.api.auth import scoped
-from electric_castle.api.deps import ManagerDep, SessionDep
+from electric_castle.api.deps import CollectorDep, ManagerDep, SessionDep
 from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.api.routers.events import EventList, event_view
 from electric_castle.api.schemas.instances import (
@@ -27,7 +27,6 @@ from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, RunRepo
 from electric_castle.domain.metrics import InstanceMetrics
 from electric_castle.domain.specs import GpuRequest, InstanceSpec, InstanceSpecPatch
 from electric_castle.domain.status import WITH_PROCESS, InstanceStatus
-from electric_castle.metrics.collector import MetricsCollector
 
 router = APIRouter(tags=["instances"])
 scheduling = APIRouter(prefix="/scheduling", tags=["scheduling"])
@@ -225,10 +224,9 @@ async def instance_logs(
     responses=NOT_FOUND,
 )
 async def instance_metrics(
-    ref: RefPath, request: Request, session: SessionDep, manager: ManagerDep
+    ref: RefPath, session: SessionDep, manager: ManagerDep, collector: CollectorDep
 ) -> InstanceMetrics:
     inst = await manager.resolve(session, ref)
-    collector: MetricsCollector = request.app.state.metrics_collector
     measured = collector.cache.metrics.get(inst.id)
     if measured is not None and inst.status in WITH_PROCESS:
         return measured

@@ -75,15 +75,15 @@ def empty_metrics(collector: MetricsCollector, instance_id: str) -> InstanceMetr
     **scoped("read"),
 )
 async def metrics_summary(request: Request) -> MetricsSummary:
-    state = request.app.state
-    sampler: GpuSampler = state.gpu_sampler
-    collector: MetricsCollector = state.metrics_collector
+    ec = request.app.state.ec
+    sampler: GpuSampler = ec.gpu_sampler
+    collector: MetricsCollector = ec.metrics_collector
     cache = collector.cache
     telemetry = sampler.telemetry
     foreign = foreign_memory(telemetry, cache.our_pids())
 
     gpus = []
-    for device in state.agent.gpu.list_devices():
+    for device in ec.agent.gpu.list_devices():
         sample = telemetry.sample_for(device.uuid)
         gpus.append(
             GpuSummary(
@@ -115,7 +115,7 @@ async def metrics_summary(request: Request) -> MetricsSummary:
 
     vllm = [m.vllm for m in cache.metrics.values() if m.vllm is not None]
     return MetricsSummary(
-        node_id=state.agent.node_id,
+        node_id=ec.agent.node_id,
         sampled_at=cache.updated_at,
         gpus=gpus,
         instances=instances,
@@ -144,9 +144,9 @@ async def metrics_summary(request: Request) -> MetricsSummary:
     **scoped("read"),
 )
 async def prometheus_targets(request: Request) -> list[TargetGroup]:
-    state = request.app.state
-    collector: MetricsCollector = state.metrics_collector
-    host = state.agent.endpoint_host()
+    ec = request.app.state.ec
+    collector: MetricsCollector = ec.metrics_collector
+    host = ec.agent.endpoint_host()
     groups = []
     for snap in sorted(collector.cache.instances.values(), key=lambda s: s.name):
         if snap.port is None or snap.status not in DISCOVERABLE:
@@ -155,7 +155,7 @@ async def prometheus_targets(request: Request) -> list[TargetGroup]:
             TargetGroup(
                 targets=[f"{host}:{snap.port}"],
                 labels={
-                    "node": state.agent.node_id,
+                    "node": ec.agent.node_id,
                     "instance_id": snap.id,
                     "instance_name": snap.name,
                     "model": snap.model,

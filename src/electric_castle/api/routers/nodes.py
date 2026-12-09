@@ -36,7 +36,7 @@ class NodeList(BaseModel):
 
 
 def _profiles(request: Request, node_id: str) -> list[RuntimeSummary]:
-    return runtime_summaries(request) if node_id == request.app.state.agent.node_id else []
+    return runtime_summaries(request) if node_id == request.app.state.ec.agent.node_id else []
 
 
 async def _views(request: Request, session: SessionDep, nodes: list[Node]) -> list[NodeView]:

@@ -29,6 +29,7 @@ from electric_castle.api.routers import (
     runtimes,
     system,
 )
+from electric_castle.api.state import AppState
 from electric_castle.config import Settings, load_settings
 from electric_castle.controller.housekeeping import Housekeeper
 from electric_castle.controller.inventory import InventorySync
@@ -68,37 +69,37 @@ def operation_id(route: APIRoute) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings: Settings = app.state.settings
+    ec: AppState = app.state.ec
 
     async with AsyncExitStack() as stack:
-        if settings.database.auto_migrate:
-            await asyncio.to_thread(migrate.upgrade, settings.database_url)
+        if ec.settings.database.auto_migrate:
+            await asyncio.to_thread(migrate.upgrade, ec.settings.database_url)
 
-        engine = create_engine(settings.database_url)
+        engine = create_engine(ec.settings.database_url)
         stack.push_async_callback(engine.dispose)
         sessionmaker = create_session_factory(engine)
-        app.state.engine = engine
-        app.state.sessionmaker = sessionmaker
+        ec.engine = engine
+        ec.sessionmaker = sessionmaker
 
-        provider = await asyncio.to_thread(create_provider, settings.gpu)
+        provider = await asyncio.to_thread(create_provider, ec.settings.gpu)
         stack.callback(provider.shutdown)
         agent = LocalNodeAgent(
-            settings.node_name, provider, create_backend(settings), settings.runtime
+            ec.settings.node_name, provider, create_backend(ec.settings), ec.settings.runtime
         )
         stack.push_async_callback(agent.close)
-        app.state.agent = agent
+        ec.agent = agent
 
         async def inventory_changed() -> None:
-            if (manager := getattr(app.state, "manager", None)) is not None:
+            if (manager := ec.manager) is not None:
                 await manager.inventory_changed()
 
         inventory_sync = InventorySync(
             sessionmaker,
             agent,
-            interval_s=settings.gpu.inventory_resync_s,
+            interval_s=ec.settings.gpu.inventory_resync_s,
             on_change=inventory_changed,
         )
-        app.state.inventory_sync = inventory_sync
+        ec.inventory_sync = inventory_sync
         synced = await inventory_sync.sync_once(initial=True)
         log.info(
             "gpu inventory synced",
@@ -112,8 +113,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if synced.missing:
             log.warning("previously known gpus not detected", gpus=synced.missing)
 
-        sampler = GpuSampler(agent, settings.gpu.sample_interval_s)
-        app.state.gpu_sampler = sampler
+        sampler = GpuSampler(agent, ec.settings.gpu.sample_interval_s)
+        ec.gpu_sampler = sampler
         await sampler.sample_once()
         sampler.start()
         stack.push_async_callback(sampler.stop)
@@ -122,9 +123,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             sessionmaker=sessionmaker,
             agent=agent,
             telemetry=lambda: sampler.telemetry,
-            config=ManagerConfig.from_settings(settings),
+            config=ManagerConfig.from_settings(ec.settings),
         )
-        app.state.manager = manager
+        ec.manager = manager
         await manager.start()
         stack.push_async_callback(manager.shutdown)
         inventory_sync.start()
@@ -134,33 +135,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             sessionmaker=sessionmaker,
             agent=agent,
             telemetry=lambda: sampler.telemetry,
-            interval_s=settings.metrics.interval_s,
-            scrape_timeout_s=settings.metrics.scrape_timeout_s,
+            interval_s=ec.settings.metrics.interval_s,
+            scrape_timeout_s=ec.settings.metrics.scrape_timeout_s,
         )
-        app.state.metrics_collector = collector
+        ec.metrics_collector = collector
         await collector.collect_once()
         collector.start()
         stack.push_async_callback(collector.stop)
 
         prober = RuntimeProber(sessionmaker, agent)
-        app.state.runtime_prober = prober
+        ec.runtime_prober = prober
         profile_task = asyncio.create_task(_probe_profiles(prober), name="profile-probe")
         stack.push_async_callback(_cancel, profile_task)
 
         housekeeper = Housekeeper(
-            sessionmaker, event_retention_days=settings.database.event_retention_days
+            sessionmaker, event_retention_days=ec.settings.database.event_retention_days
         )
         housekeeper.start()
         stack.push_async_callback(housekeeper.stop)
 
-        await _log_auth_status(settings, sessionmaker)
+        await _log_auth_status(ec.settings, sessionmaker)
 
-        app.state.ready = True
-        log.info("manager started", version=__version__, data_dir=str(settings.data_dir))
+        ec.ready = True
+        log.info("manager started", version=__version__, data_dir=str(ec.settings.data_dir))
         try:
             yield
         finally:
-            app.state.ready = False
+            ec.ready = False
             log.info("manager stopping")
 
 
@@ -210,7 +211,7 @@ def _install_openapi(app: FastAPI, settings: Settings) -> None:
 
 def _install_prometheus(app: FastAPI, settings: Settings) -> None:
     registry = build_registry(app)
-    app.state.metrics_registry = registry
+    app.state.ec.metrics_registry = registry
     deps = [Depends(require_read)] if settings.auth.metrics_require_auth else []
 
     @app.get(
@@ -240,9 +241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         generate_unique_id_function=operation_id,
         responses={"default": {"model": ErrorResponse, "description": "Error"}},
     )
-    app.state.settings = settings
-    app.state.ready = False
-    app.state.engine = None
+    app.state.ec = AppState(settings=settings)
 
     install_error_handlers(app)
     app.include_router(system.router)

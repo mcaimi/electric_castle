@@ -7,9 +7,11 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from electric_castle.agent.base import AgentError, NodeAgent
+from electric_castle.agent.base import AgentError
 from electric_castle.api.auth import scoped
+from electric_castle.api.deps import AgentDep, ProberDep
 from electric_castle.api.errors import ApiError, ErrorResponse
+from electric_castle.api.state import AppState
 from electric_castle.config import RuntimeProfile
 from electric_castle.controller.runtimes import RuntimeProber
 from electric_castle.domain.runtime import CachedModel, CacheSource
@@ -52,12 +54,12 @@ class RuntimeModels(BaseModel):
     items: list[CachedModel]
 
 
-def _agent(request: Request) -> NodeAgent:
-    return request.app.state.agent
+def _ec(request: Request) -> AppState:
+    return request.app.state.ec
 
 
-def _summary(request: Request, name: str, profile: RuntimeProfile) -> RuntimeSummary:
-    prober: RuntimeProber | None = getattr(request.app.state, "runtime_prober", None)
+def _summary(ec: AppState, name: str, profile: RuntimeProfile) -> RuntimeSummary:
+    prober: RuntimeProber | None = ec.runtime_prober
     status = prober.status.get(name) if prober else None
     return RuntimeSummary(
         name=name,
@@ -69,12 +71,13 @@ def _summary(request: Request, name: str, profile: RuntimeProfile) -> RuntimeSum
 
 
 def runtime_summaries(request: Request) -> list[RuntimeSummary]:
-    profiles: dict[str, RuntimeProfile] = request.app.state.settings.runtime.profiles
-    return [_summary(request, name, p) for name, p in sorted(profiles.items())]
+    ec = _ec(request)
+    profiles: dict[str, RuntimeProfile] = ec.settings.runtime.profiles
+    return [_summary(ec, name, p) for name, p in sorted(profiles.items())]
 
 
-def _profile(request: Request, name: str) -> RuntimeProfile:
-    profile: RuntimeProfile | None = request.app.state.settings.runtime.profiles.get(name)
+def _profile(ec: AppState, name: str) -> RuntimeProfile:
+    profile: RuntimeProfile | None = ec.settings.runtime.profiles.get(name)
     if profile is None:
         raise ApiError(404, "runtime_not_found", f"runtime {name!r} not found", {"name": name})
     return profile
@@ -100,8 +103,7 @@ RESCAN_DESCRIPTION = (
     description=RESCAN_DESCRIPTION,
     **scoped("admin"),
 )
-async def rescan_runtimes(request: Request) -> RuntimeList:
-    prober: RuntimeProber = request.app.state.runtime_prober
+async def rescan_runtimes(request: Request, prober: ProberDep) -> RuntimeList:
     await prober.probe_all()
     return RuntimeList(items=runtime_summaries(request))
 
@@ -114,22 +116,23 @@ async def rescan_runtimes(request: Request) -> RuntimeList:
     **scoped("admin"),
     responses=NOT_FOUND,
 )
-async def rescan_runtime(name: str, request: Request) -> RuntimeSummary:
-    profile = _profile(request, name)
-    prober: RuntimeProber = request.app.state.runtime_prober
+async def rescan_runtime(name: str, request: Request, prober: ProberDep) -> RuntimeSummary:
+    ec = _ec(request)
+    profile = _profile(ec, name)
     await prober.probe(name)
-    return _summary(request, name, profile)
+    return _summary(ec, name, profile)
 
 
 @router.get("/{name}", name="get", summary="Get a runtime", **scoped("read"), responses=NOT_FOUND)
-async def get_runtime(name: str, request: Request) -> RuntimeDetail:
-    profile = _profile(request, name)
+async def get_runtime(name: str, request: Request, agent: AgentDep) -> RuntimeDetail:
+    ec = _ec(request)
+    profile = _profile(ec, name)
     try:
-        cache_dir, source = _agent(request).hub_cache(name)
+        cache_dir, source = agent.hub_cache(name)
     except AgentError as exc:
         raise ApiError(404, "runtime_not_found", str(exc), {"name": name}) from exc
     return RuntimeDetail(
-        **_summary(request, name, profile).model_dump(),
+        **_summary(ec, name, profile).model_dump(),
         hf_cache_dir=str(cache_dir),
         hf_cache_source=source,
     )
@@ -144,7 +147,7 @@ async def get_runtime(name: str, request: Request) -> RuntimeDetail:
     responses=NOT_FOUND,
 )
 async def get_runtime_env(name: str, request: Request) -> RuntimeEnv:
-    return RuntimeEnv(runtime=name, env=dict(_profile(request, name).env))
+    return RuntimeEnv(runtime=name, env=dict(_profile(_ec(request), name).env))
 
 
 @router.get(
@@ -158,9 +161,8 @@ async def get_runtime_env(name: str, request: Request) -> RuntimeEnv:
     **scoped("read"),
     responses=NOT_FOUND,
 )
-async def list_runtime_models(name: str, request: Request) -> RuntimeModels:
-    _profile(request, name)
-    agent = _agent(request)
+async def list_runtime_models(name: str, request: Request, agent: AgentDep) -> RuntimeModels:
+    _profile(_ec(request), name)
     try:
         cache_dir, _source = agent.hub_cache(name)
         models = await agent.list_hub_models(name)

@@ -36,7 +36,7 @@ def _unauthorized(message: str) -> ApiError:
 
 
 async def authenticate(app: FastAPI, token: str) -> Principal | None:
-    settings: Settings = app.state.settings
+    settings: Settings = app.state.ec.settings
     for i, bootstrap in enumerate(settings.auth.bootstrap_keys):
         if hmac.compare_digest(token.encode(), bootstrap.get_secret_value().encode()):
             return Principal(name=f"bootstrap-{i}", scopes=("admin",))
@@ -45,7 +45,7 @@ async def authenticate(app: FastAPI, token: str) -> Principal | None:
     if parsed is None:
         return None
     prefix, secret = parsed
-    async with app.state.sessionmaker.begin() as session:
+    async with app.state.ec.sessionmaker.begin() as session:
         key = await ApiKeyRepo(session).by_prefix(prefix)
         if key is None or key.revoked_at is not None or not secret_matches(secret, key.secret_hash):
             return None
@@ -66,7 +66,7 @@ class RequireScope:
         request: Request,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     ) -> Principal:
-        settings: Settings = request.app.state.settings
+        settings: Settings = request.app.state.ec.settings
         if not settings.auth.enabled:
             return Principal(name="anonymous", scopes=("admin",))
         if credentials is None:

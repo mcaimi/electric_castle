@@ -51,10 +51,10 @@ async def healthz() -> HealthStatus:
     },
 )
 async def readyz(request: Request, response: Response) -> ReadinessStatus:
-    state = request.app.state
+    ec = request.app.state.ec
     checks = {
-        "startup": bool(getattr(state, "ready", False)),
-        "database": await _database_ok(getattr(state, "engine", None)),
+        "startup": bool(ec.ready),
+        "database": await _database_ok(ec.engine),
     }
     ready = all(checks.values())
     if not ready:

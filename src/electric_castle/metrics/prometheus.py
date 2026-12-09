@@ -32,14 +32,16 @@ class ElectricCastleCollector(Collector):
         self.app = app
 
     def collect(self) -> Iterator[Any]:
-        state = self.app.state
-        sampler = getattr(state, "gpu_sampler", None)
-        metrics = getattr(state, "metrics_collector", None)
-        manager = getattr(state, "manager", None)
+        ec = getattr(self.app.state, "ec", None)
+        if ec is None:
+            return
+        sampler = ec.gpu_sampler
+        metrics = ec.metrics_collector
+        manager = ec.manager
         if sampler is None or metrics is None or manager is None:
             return
-        node = state.settings.node_name
-        yield from self._gpus(node, sampler.telemetry, state.agent, metrics.cache)
+        node = ec.settings.node_name
+        yield from self._gpus(node, sampler.telemetry, ec.agent, metrics.cache)
         yield from self._instances(node, metrics.cache)
         yield from self._manager(manager)
 

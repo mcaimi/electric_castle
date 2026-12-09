@@ -6,7 +6,7 @@ import asyncio
 import random
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,7 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from electric_castle.agent.base import NodeAgent
 from electric_castle.config import Settings
 from electric_castle.controller.errors import Conflict, InvalidRequest, NotFound
+from electric_castle.controller.gates import RestartStormTracker, StartupGate
 from electric_castle.controller.ports import allocate_port
+from electric_castle.controller.reconcile import Reconciler
 from electric_castle.controller.scheduler import (
     DeviceCapacity,
     SchedulingConfig,
@@ -26,11 +28,11 @@ from electric_castle.controller.scheduler import (
     place,
 )
 from electric_castle.controller.supervisor import Supervisor
-from electric_castle.db.models import Instance
 from electric_castle.db.mappers import gpu_to_device
+from electric_castle.db.models import Instance
 from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, ReservationRepo
 from electric_castle.domain.gpu import GpuTelemetry
-from electric_castle.domain.runtime import Placement, RuntimeHandle
+from electric_castle.domain.runtime import Placement
 from electric_castle.domain.specs import (
     GpuRequest,
     HealthPolicy,
@@ -41,7 +43,6 @@ from electric_castle.domain.specs import (
     merge_restart,
 )
 from electric_castle.domain.status import (
-    RESERVING,
     TERMINAL,
     DesiredState,
     InstanceStatus,
@@ -127,9 +128,19 @@ class InstanceManager:
         self.scheduler_lock = asyncio.Lock()
         self.supervisors: dict[str, Supervisor] = {}
         self.stats = ManagerStats()
-        self.restart_storm = False
-        self._restart_times: deque[float] = deque()
-        self._gates: dict[str, str] = {}  # GPU uuid -> instance currently starting on it
+        self.gates = StartupGate(config.max_concurrent_starts)
+        self.storm = RestartStormTracker(config.storm_restarts, config.storm_window_s)
+        self.reconciler = Reconciler(
+            sessionmaker=sessionmaker,
+            agent=agent,
+            config=config,
+            supervisors=self.supervisors,
+            clock=self.now,
+        )
+
+    @property
+    def restart_storm(self) -> bool:
+        return self.storm.active
 
     # -- lifecycle --------------------------------------------------------------------------
 
@@ -139,104 +150,22 @@ class InstanceManager:
             ids = await InstanceRepo(session).ids()
         for instance_id in ids:
             self.supervisors[instance_id] = Supervisor(self, instance_id)
-        await self._fail_instances_on_missing_gpus()
+        await self.reconciler.fail_instances_on_missing_gpus()
         for supervisor in list(self.supervisors.values()):
             try:
                 await supervisor.recover()
             except Exception:
                 log.exception("recovery failed", instance_id=supervisor.id)
-        await self._handle_orphans()
+        await self.reconciler.handle_orphans()
         for supervisor in self.supervisors.values():
             supervisor.start()
         log.info("instance supervisors started", count=len(ids))
 
-    async def _fail_instances_on_missing_gpus(self) -> None:
-        for instance_id, missing in (await self._instances_on_missing_gpus()).items():
-            log.warning("instance placed on missing GPUs", instance_id=instance_id, gpus=missing)
-            await self.supervisors[instance_id].gpu_lost(missing)
-
     async def inventory_changed(self) -> None:
         """The GPU inventory changed while running: fail instances whose GPUs are gone and let
         pending ones retry on new devices."""
-        for instance_id, missing in (await self._instances_on_missing_gpus()).items():
-            if (supervisor := self.supervisors.get(instance_id)) is not None:
-                log.warning(
-                    "instance placed on missing GPUs", instance_id=instance_id, gpus=missing
-                )
-                supervisor.request_gpu_lost(missing)
+        await self.reconciler.request_gpu_lost_for_missing()
         self.capacity_changed()
-
-    async def _instances_on_missing_gpus(self) -> dict[str, list[str]]:
-        async with self.sessionmaker() as session:
-            present = {g.uuid for g in await GpuRepo(session).list_all() if g.present}
-            affected: dict[str, list[str]] = defaultdict(list)
-            for inst in await InstanceRepo(session).list_all():
-                if inst.status not in RESERVING or inst.status == InstanceStatus.STOPPING:
-                    continue
-                for r in await ReservationRepo(session).for_instance(inst.id):
-                    if r.gpu_uuid not in present:
-                        affected[inst.id].append(r.gpu_uuid)
-        return {instance_id: sorted(missing) for instance_id, missing in affected.items()}
-
-    async def _handle_orphans(self) -> None:
-        """Deal with marked processes that no instance claims, per ``orphan_policy``."""
-        handles = await self.agent.discover()
-        async with self.sessionmaker() as session:
-            instances = {i.id: i for i in await InstanceRepo(session).list_all()}
-        claimed = {i.runtime_handle["launch_token"] for i in instances.values() if i.runtime_handle}
-        policy = self.config.orphan_policy
-        for handle in handles:
-            if handle.launch_token in claimed:
-                continue
-            inst = instances.get(handle.instance_id)
-            if policy == "ignore":
-                await self._orphan_event("orphan.ignored", handle, "left running")
-                log.warning(
-                    "orphan process left running", pid=handle.pid, instance_id=inst and inst.id
-                )
-                continue
-            if (
-                policy == "adopt"
-                and inst is not None
-                and self._adoptable(inst, handle)
-                and await self.supervisors[inst.id].adopt(handle)
-            ):
-                await self._orphan_event("orphan.adopted", handle, "launch recovered")
-                log.info("orphan adopted", pid=handle.pid, instance_id=inst.id)
-                continue
-            info = await self.agent.stop(handle, min(self.config.stop_grace_s, 10.0))
-            await self._orphan_event(
-                "orphan.killed", handle, "not claimed by any instance", forced=info.forced
-            )
-            log.warning("orphan process killed", pid=handle.pid, instance_id=handle.instance_id)
-
-    @staticmethod
-    def _adoptable(inst: Instance, handle: RuntimeHandle) -> bool:
-        """Only the launch the manager crashed before recording: same run, same port."""
-        argv = handle.argv
-        port_ok = any(
-            a == "--port" and i + 1 < len(argv) and argv[i + 1] == str(inst.port)
-            for i, a in enumerate(argv)
-        )
-        return (
-            inst.status == InstanceStatus.SCHEDULED
-            and inst.desired_state == DesiredState.RUNNING
-            and inst.runtime_handle is None
-            and handle.run_no == inst.run_count + 1
-            and port_ok
-        )
-
-    async def _orphan_event(
-        self, kind: str, handle: RuntimeHandle, message: str, **data: object
-    ) -> None:
-        async with self.sessionmaker.begin() as session:
-            EventRepo(session).add(
-                self.now(),
-                kind,
-                instance_id=handle.instance_id,
-                message=message,
-                data={"pid": handle.pid, "run_no": handle.run_no, **data},
-            )
 
     # -- per-GPU startup gate -----------------------------------------------------------------
 
@@ -247,17 +176,8 @@ class InstanceManager:
 
         One instance may start per GPU, and at most ``max_concurrent_starts`` per node.
         """
-        if not force:
-            blockers = [g for g in gpu_uuids if self._gates.get(g, instance_id) != instance_id]
-            if blockers:
-                return f"waiting for another instance to finish starting on {', '.join(blockers)}"
-            starting = set(self._gates.values()) - {instance_id}
-            limit = self.config.max_concurrent_starts
-            if instance_id not in self._gates.values() and len(starting) >= limit:
-                return f"waiting: {len(starting)} instance(s) already starting (node limit {limit})"
-        for g in gpu_uuids:
-            self._gates.setdefault(g, instance_id)
-        return None
+        self.gates.max_concurrent_starts = self.config.max_concurrent_starts
+        return self.gates.try_claim(instance_id, gpu_uuids, force=force)
 
     def note_automatic_restart(self) -> tuple[bool, bool]:
         """Record a restart decision; return ``(storm active, storm just started)``.
@@ -265,25 +185,13 @@ class InstanceManager:
         A storm is ``storm_restarts`` automatic restarts on this node within ``storm_window_s``,
         typically a driver or host problem rather than a broken instance.
         """
+        self.storm.storm_restarts = self.config.storm_restarts
+        self.storm.storm_window_s = self.config.storm_window_s
         self.stats.automatic_restarts += 1
-        now = time.monotonic()
-        self._restart_times.append(now)
-        while self._restart_times and now - self._restart_times[0] > self.config.storm_window_s:
-            self._restart_times.popleft()
-        was_active = self.restart_storm
-        self.restart_storm = len(self._restart_times) >= self.config.storm_restarts
-        if self.restart_storm and not was_active:
-            log.warning(
-                "restart storm: delaying automatic restarts",
-                restarts=len(self._restart_times),
-                window_s=self.config.storm_window_s,
-            )
-        return self.restart_storm, self.restart_storm and not was_active
+        return self.storm.note()
 
     def release_gate(self, instance_id: str) -> None:
-        held = [g for g, owner in self._gates.items() if owner == instance_id]
-        for g in held:
-            del self._gates[g]
+        held = self.gates.release(instance_id)
         if held:
             for supervisor in self.supervisors.values():
                 if supervisor.id != instance_id:

@@ -5,14 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from electric_castle.agent.base import AgentError
 from electric_castle.api.auth import scoped
-from electric_castle.api.deps import SessionDep, TelemetryDep
+from electric_castle.api.deps import CollectorDep, InventorySyncDep, SessionDep, TelemetryDep
 from electric_castle.api.errors import ApiError, ErrorResponse
-from electric_castle.controller.inventory import InventorySync
 from electric_castle.db.models import Gpu
 from electric_castle.db.repo import GpuRepo, ReservationRepo, ReservationView
 from electric_castle.domain.gpu import DeviceKind, GpuSample, GpuTelemetry
@@ -124,8 +123,7 @@ def _view(
     )
 
 
-def _foreign(request: Request, telemetry: GpuTelemetry) -> dict[str, int | None]:
-    collector: MetricsCollector = request.app.state.metrics_collector
+def _foreign(collector: MetricsCollector, telemetry: GpuTelemetry) -> dict[str, int | None]:
     return foreign_memory(telemetry, collector.cache.our_pids())
 
 
@@ -138,16 +136,16 @@ async def _reservations(session: SessionDep) -> dict[str, list[ReservationView]]
 
 @router.get("", name="list", summary="List GPUs", **scoped("read"))
 async def list_gpus(
-    request: Request,
     session: SessionDep,
     telemetry: TelemetryDep,
+    collector: CollectorDep,
     node_id: Annotated[str | None, Query(description="Only GPUs of this node.")] = None,
     kind: Annotated[DeviceKind | None, Query(description="Only GPUs or only MIG slices.")] = None,
     parent_uuid: Annotated[str | None, Query(description="Only slices of this GPU.")] = None,
 ) -> GpuList:
     rows = await GpuRepo(session).list_all(node_id=node_id, kind=kind, parent_uuid=parent_uuid)
     held = await _reservations(session)
-    foreign = _foreign(request, telemetry)
+    foreign = _foreign(collector, telemetry)
     return GpuList(items=[_view(r, telemetry, held.get(r.uuid, []), foreign) for r in rows])
 
 
@@ -168,8 +166,7 @@ class GpuRescanResult(BaseModel):
     **scoped("admin"),
     responses={503: {"model": ErrorResponse, "description": "Enumeration failed"}},
 )
-async def rescan_gpus(request: Request) -> GpuRescanResult:
-    inventory_sync: InventorySync = request.app.state.inventory_sync
+async def rescan_gpus(inventory_sync: InventorySyncDep) -> GpuRescanResult:
     try:
         result = await inventory_sync.sync_once()
     except AgentError as exc:
@@ -185,10 +182,10 @@ async def rescan_gpus(request: Request) -> GpuRescanResult:
     responses={404: {"model": ErrorResponse, "description": "Unknown GPU"}},
 )
 async def get_gpu(
-    uuid: str, request: Request, session: SessionDep, telemetry: TelemetryDep
+    uuid: str, session: SessionDep, telemetry: TelemetryDep, collector: CollectorDep
 ) -> GpuView:
     row = await GpuRepo(session).get(uuid)
     if row is None:
         raise ApiError(404, "gpu_not_found", f"GPU {uuid!r} not found", {"uuid": uuid})
     held = (await _reservations(session)).get(uuid, [])
-    return _view(row, telemetry, held, _foreign(request, telemetry))
+    return _view(row, telemetry, held, _foreign(collector, telemetry))
