@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from electric_castle.agent.base import NodeAgent
 from electric_castle.db.repo import InstanceRepo, ReservationRepo
+from electric_castle.domain.gpu import GpuTelemetry
 from electric_castle.domain.metrics import InstanceMetrics
 from electric_castle.domain.runtime import RuntimeHandle
 from electric_castle.domain.status import WITH_PROCESS, InstanceStatus
-from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
 log = structlog.get_logger(__name__)
 

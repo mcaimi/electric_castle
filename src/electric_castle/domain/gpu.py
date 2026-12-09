@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Self
 
@@ -80,6 +81,22 @@ class GpuProcessUsage(BaseModel):
     pid: int
     gpu_uuid: str
     used_bytes: int | None = None
+
+
+@dataclass
+class GpuTelemetry:
+    """Latest telemetry. Readers get a consistent snapshot because fields are swapped together."""
+
+    samples: dict[str, GpuSample] = field(default_factory=dict)
+    processes: dict[str, list[GpuProcessUsage]] = field(default_factory=dict)
+    updated_at: datetime | None = None
+    last_error: str | None = None
+
+    def sample_for(self, uuid: str) -> GpuSample | None:
+        return self.samples.get(uuid)
+
+    def processes_for(self, uuid: str) -> list[GpuProcessUsage]:
+        return self.processes.get(uuid, [])
 
 
 class NodeInventory(BaseModel):

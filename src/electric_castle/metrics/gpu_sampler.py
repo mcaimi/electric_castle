@@ -5,35 +5,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections import defaultdict
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import structlog
 
 from electric_castle.agent.base import NodeAgent
-from electric_castle.domain.gpu import GpuProcessUsage, GpuSample
+from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, GpuTelemetry
 
 log = structlog.get_logger(__name__)
 
 # Idle MIG slices report a few MiB in use; beyond this, memory without processes means the driver
 # is not showing them (usually missing privileges).
 _MIG_UNATTRIBUTED_BYTES = 1024**3
-
-
-@dataclass
-class GpuTelemetry:
-    """Latest telemetry. Readers get a consistent snapshot because fields are swapped together."""
-
-    samples: dict[str, GpuSample] = field(default_factory=dict)
-    processes: dict[str, list[GpuProcessUsage]] = field(default_factory=dict)
-    updated_at: datetime | None = None
-    last_error: str | None = None
-
-    def sample_for(self, uuid: str) -> GpuSample | None:
-        return self.samples.get(uuid)
-
-    def processes_for(self, uuid: str) -> list[GpuProcessUsage]:
-        return self.processes.get(uuid, [])
 
 
 class GpuSampler:
