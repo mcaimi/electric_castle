@@ -9,7 +9,8 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from electric_castle.controller.manager import InstanceManager
-from electric_castle.metrics.gpu_sampler import GpuSampler, GpuTelemetry
+from electric_castle.domain.gpu import GpuTelemetry
+from electric_castle.metrics.gpu_sampler import GpuSampler
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:

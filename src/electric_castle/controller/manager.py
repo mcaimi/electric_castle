@@ -28,7 +28,7 @@ from electric_castle.controller.scheduler import (
 from electric_castle.controller.supervisor import Supervisor
 from electric_castle.db.models import Instance
 from electric_castle.db.repo import EventRepo, GpuRepo, InstanceRepo, ReservationRepo
-from electric_castle.domain.gpu import GpuDevice
+from electric_castle.domain.gpu import GpuDevice, GpuTelemetry
 from electric_castle.domain.runtime import Placement, RuntimeHandle
 from electric_castle.domain.specs import (
     GpuRequest,
@@ -45,7 +45,6 @@ from electric_castle.domain.status import (
     DesiredState,
     InstanceStatus,
 )
-from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
 log = structlog.get_logger(__name__)
 

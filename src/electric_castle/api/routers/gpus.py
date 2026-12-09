@@ -14,10 +14,9 @@ from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.controller.inventory import InventorySync
 from electric_castle.db.models import Gpu
 from electric_castle.db.repo import GpuRepo, ReservationRepo, ReservationView
-from electric_castle.domain.gpu import DeviceKind, GpuSample
+from electric_castle.domain.gpu import DeviceKind, GpuSample, GpuTelemetry
 from electric_castle.gpu.base import GpuProviderError
 from electric_castle.metrics.collector import MetricsCollector, foreign_memory
-from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
 router = APIRouter(prefix="/gpus", tags=["gpus"])
 
