@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
-from electric_castle.config import Settings
+from electric_castle.config import RuntimeProfile, Settings
 
 
 @pytest.fixture
@@ -105,3 +106,86 @@ async def test_unknown_runtime(client: httpx.AsyncClient, path: str) -> None:
     r = await client.get(f"/api/v1/runtimes/nope{path}")
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "runtime_not_found"
+
+
+@pytest.fixture
+def late_vllm(settings: Settings, tmp_path: Path, fake_vllm_executable: Path) -> Path:
+    """A profile whose executable is installed only after startup."""
+    exe = tmp_path / "late" / "bin" / "vllm"
+    settings.runtime.profiles["late"] = RuntimeProfile(vllm_executable=exe)
+    return exe
+
+
+async def _wait_checked(client: httpx.AsyncClient) -> None:
+    for _ in range(100):
+        if all(i["checked"] for i in (await client.get("/api/v1/runtimes")).json()["items"]):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("startup probe did not finish")
+
+
+async def test_rescan_runtime(
+    late_vllm: Path, client: httpx.AsyncClient, fake_vllm_executable: Path
+) -> None:
+    await _wait_checked(client)
+    before = (await client.get("/api/v1/runtimes/late")).json()
+    assert before["error"] == "executable not found"
+    assert not (await client.get("/api/v1/events?type=runtime.rescanned")).json()["items"]
+
+    late_vllm.parent.mkdir(parents=True)
+    shutil.copy(fake_vllm_executable, late_vllm)
+    r = await client.post("/api/v1/runtimes/late/rescan")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["name"], body["checked"], body["version"], body["error"]) == (
+        "late",
+        True,
+        "0.0.0+fake",
+        None,
+    )
+    assert (await client.get("/api/v1/runtimes/late")).json()["version"] == "0.0.0+fake"
+
+    [event] = (await client.get("/api/v1/events?type=runtime.rescanned")).json()["items"]
+    assert (event["from_status"], event["to_status"], event["message"]) == (
+        "unusable",
+        "ready",
+        "0.0.0+fake",
+    )
+    assert event["data"] == {
+        "runtime": "late",
+        "version": "0.0.0+fake",
+        "error": None,
+        "previous_version": None,
+        "previous_error": "executable not found",
+        "changed": True,
+    }
+
+
+async def test_rescan_all_runtimes(late_vllm: Path, client: httpx.AsyncClient) -> None:
+    await _wait_checked(client)
+    r = await client.post("/api/v1/runtimes/rescan")
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert [(i["name"], i["checked"]) for i in items] == [
+        ("cached", True),
+        ("default", True),
+        ("late", True),
+    ]
+    assert items[2]["error"] == "executable not found"
+    events = (await client.get("/api/v1/events?type=runtime.rescanned")).json()["items"]
+    assert sorted(e["data"]["runtime"] for e in events) == ["cached", "default", "late"]
+    assert not any(e["data"]["changed"] for e in events)
+
+
+async def test_rescan_unknown_runtime(client: httpx.AsyncClient) -> None:
+    r = await client.post("/api/v1/runtimes/nope/rescan")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "runtime_not_found"
+
+
+@pytest.mark.parametrize("path", ["/rescan", "/default/rescan"])
+async def test_rescan_requires_admin(client: httpx.AsyncClient, path: str) -> None:
+    for scope in ("read", "write"):
+        r = await client.post(f"/api/v1/runtimes{path}", headers=await _token(client, scope))
+        assert r.status_code == 403
+        assert r.json()["error"]["code"] == "forbidden"

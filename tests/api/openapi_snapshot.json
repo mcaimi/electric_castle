@@ -3952,6 +3952,44 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/runtimes/rescan": {
+      "post": {
+        "description": "Run `vllm --version` again in the profile's environment and return the fresh result, e.g. after installing or upgrading vLLM. Waits for the probe to finish. Records a `runtime.rescanned` event per profile. Profiles themselves come from the configuration loaded at startup and are not reloaded.",
+        "operationId": "runtimes_rescan_all",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Re-validate all runtimes",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "admin"
+      }
+    },
     "/api/v1/runtimes/{name}": {
       "get": {
         "operationId": "runtimes_get",
@@ -4126,6 +4164,65 @@
           "runtimes"
         ],
         "x-required-scope": "read"
+      }
+    },
+    "/api/v1/runtimes/{name}/rescan": {
+      "post": {
+        "description": "Run `vllm --version` again in the profile's environment and return the fresh result, e.g. after installing or upgrading vLLM. Waits for the probe to finish. Records a `runtime.rescanned` event per profile. Profiles themselves come from the configuration loaded at startup and are not reloaded.",
+        "operationId": "runtimes_rescan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown runtime"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Re-validate a runtime",
+        "tags": [
+          "runtimes"
+        ],
+        "x-required-scope": "admin"
       }
     },
     "/api/v1/scheduling/plan": {
