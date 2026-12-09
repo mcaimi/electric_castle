@@ -110,18 +110,18 @@ watches, and that keeps running when the manager restarts.
             HTTP clients, Prometheus
                       │
 ┌─────────────────────▼──────────────────────────────────────────────────┐
-│ api/          routers · bearer auth (read < write < admin) · errors    │
+│ api/          AppState · routers · bearer auth · deps · errors         │
 ├────────────────────────────────────────────────────────────────────────┤
-│ controller/   InstanceManager ── one Supervisor task per instance      │
-│               scheduler (pure) · ports · restart policy · housekeeping │
+│ controller/   InstanceManager facade · Supervisor package (per inst.)  │
+│               gates · reconcile · scheduler · ports · restart · …      │
 ├────────────────────────────────────────────────────────────────────────┤
 │ agent/        NodeAgent protocol ── LocalNodeAgent                     │
 ├──────────────────────────────┬─────────────────────────────────────────┤
-│ gpu/   NVML · amdsmi · fake  │ runtime/   subprocess backend           │
-│        (telemetry, devices)  │            (vllm serve process trees)   │
+│ gpu/   NVML · amdsmi · Apple │ runtime/   subprocess package           │
+│        · fake (devices)      │            (start / stop / discover)    │
 └──────────────────────────────┴─────────────────────────────────────────┘
-  domain/   pydantic models: specs, lifecycle, runtime, metrics (no I/O)
-  db/       SQLAlchemy async + SQLite (WAL) · Alembic migrations
+  domain/   pydantic models: specs, lifecycle, GPU telemetry, runtime, metrics (no I/O)
+  db/       SQLAlchemy async + SQLite (WAL) · mappers · Alembic migrations
   metrics/  GPU sampler · per-instance collector · vLLM scraper · Prometheus
 ```
 
@@ -129,14 +129,14 @@ watches, and that keeps running when the manager restarts.
 
 | Package | Responsibility |
 |---|---|
-| `domain` | Data models and rules without I/O: `InstanceSpec`, the lifecycle transition table, placements, runtime handles, metrics |
-| `db` | ORM models, repositories (the only code issuing queries), migrations bundled with the package |
-| `gpu` | `GpuProvider` implementations for NVIDIA (NVML), AMD (amdsmi) and a configurable fake. Device lists, telemetry, per-process GPU memory, device visibility variables |
-| `runtime` | `RuntimeBackend` and its subprocess implementation. Builds the `vllm serve` command line and a clean environment, starts, inspects, stops and finds process trees |
-| `agent` | `NodeAgent`: everything the controller needs from a node (GPUs, processes, health probes, metric scrapes, port checks), with pydantic arguments and results |
-| `controller` | Instance lifecycle: the manager facade, per-instance supervisors, GPU placement, port allocation, restart decisions, database housekeeping |
+| `domain` | Data models and rules without I/O: `InstanceSpec`, the lifecycle transition table, placements, `GpuTelemetry`, runtime handles, metrics |
+| `db` | ORM models, repositories (the only code issuing queries), GPU row → domain mappers, migrations bundled with the package |
+| `gpu` | `GpuProvider` implementations for NVIDIA (NVML), AMD (amdsmi), Apple Silicon, and a configurable fake. Device lists, telemetry, per-process GPU memory, device visibility variables |
+| `runtime` | `RuntimeBackend` and the subprocess package (start, stop, discover, logs). Builds the `vllm serve` command line and a clean environment |
+| `agent` | `NodeAgent`: everything the controller and API need from a node (GPUs, processes, runtime probes, HF cache listing, health probes, metric scrapes, port checks), with pydantic arguments and results |
+| `controller` | Instance lifecycle: the manager facade, per-instance supervisors, startup gates and restart-storm tracking, reconcile-on-start, GPU placement, port allocation, restart decisions, inventory sync, housekeeping |
 | `metrics` | Background GPU sampling and per-instance measurement into in-memory caches, and their Prometheus exposition |
-| `api` | HTTP routers, authentication, the error format, OpenAPI |
+| `api` | Typed `AppState` (`app.state.ec`), HTTP routers, dependencies, authentication, the error format, OpenAPI |
 
 **Layering rule:** the controller never touches GPUs or processes directly. It goes through
 `NodeAgent`, and only `LocalNodeAgent` imports `gpu` and `runtime`. That separation lets the
@@ -257,7 +257,7 @@ url = ""              # default: SQLite file in data_dir
 auto_migrate = true   # apply migrations at startup
 
 [gpu]
-provider = "auto"     # auto | nvidia | amd | fake
+provider = "auto"     # auto | nvidia | amd | apple | fake  (auto never picks apple or fake)
 sample_interval_s = 5
 inventory_resync_s = 60 # re-enumerate devices periodically; 0 disables
 amd_visibility = "hip"  # hip | rocr
@@ -332,9 +332,10 @@ uv run electric-castle version
 
 ## GPU support
 
-NVIDIA GPUs are read through NVML and AMD GPUs through amdsmi. With `provider = "auto"` the first
-library that reports devices wins. On machines without GPUs, set `provider = "fake"` to work with
-simulated devices.
+NVIDIA GPUs are read through NVML, AMD GPUs through amdsmi, and Apple Silicon through the `apple`
+provider (explicit only). With `provider = "auto"` the first of NVIDIA or AMD that reports devices
+wins; `auto` never selects Apple or the fake provider. On machines without GPUs, set
+`provider = "fake"` to work with simulated devices.
 
 ### NVIDIA MIG
 
