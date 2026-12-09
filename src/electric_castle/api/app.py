@@ -33,6 +33,7 @@ from electric_castle.config import Settings, load_settings
 from electric_castle.controller.housekeeping import Housekeeper
 from electric_castle.controller.inventory import InventorySync
 from electric_castle.controller.manager import InstanceManager, ManagerConfig
+from electric_castle.controller.runtimes import RuntimeProber
 from electric_castle.db import migrate
 from electric_castle.db.engine import create_engine, create_session_factory
 from electric_castle.db.repo import ApiKeyRepo
@@ -41,7 +42,6 @@ from electric_castle.metrics.collector import MetricsCollector
 from electric_castle.metrics.gpu_sampler import GpuSampler
 from electric_castle.metrics.prometheus import build_registry
 from electric_castle.runtime.factory import create_backend
-from electric_castle.runtime.profiles import probe_profile
 
 API_PREFIX = "/api/v1"
 
@@ -142,8 +142,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         collector.start()
         stack.push_async_callback(collector.stop)
 
-        app.state.profile_status = {}
-        profile_task = asyncio.create_task(_probe_profiles(app, settings), name="profile-probe")
+        prober = RuntimeProber(sessionmaker, settings.runtime.profiles)
+        app.state.runtime_prober = prober
+        profile_task = asyncio.create_task(_probe_profiles(prober), name="profile-probe")
         stack.push_async_callback(_cancel, profile_task)
 
         housekeeper = Housekeeper(
@@ -163,15 +164,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             log.info("manager stopping")
 
 
-async def _probe_profiles(app: FastAPI, settings: Settings) -> None:
+async def _probe_profiles(prober: RuntimeProber) -> None:
     """Record each runtime profile's vLLM version without delaying startup."""
-    for name, profile in sorted(settings.runtime.profiles.items()):
-        status = await asyncio.to_thread(probe_profile, name, profile)
-        app.state.profile_status[name] = status
-        if status.error:
-            log.warning("runtime profile unusable", profile=name, error=status.error)
-        else:
-            log.info("runtime profile ready", profile=name, version=status.version)
+    await prober.probe_all(record=False)
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:

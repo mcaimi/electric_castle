@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from electric_castle.api.auth import scoped
 from electric_castle.api.errors import ApiError, ErrorResponse
 from electric_castle.config import RuntimeProfile
+from electric_castle.controller.runtimes import RuntimeProber
 from electric_castle.runtime.command import build_env
 from electric_castle.runtime.hf_cache import (
     CachedModel,
@@ -19,7 +20,6 @@ from electric_castle.runtime.hf_cache import (
     resolve_hub_cache,
     scan_models,
 )
-from electric_castle.runtime.profiles import ProfileStatus
 
 router = APIRouter(prefix="/runtimes", tags=["runtimes"])
 
@@ -60,8 +60,8 @@ class RuntimeModels(BaseModel):
 
 
 def _summary(request: Request, name: str, profile: RuntimeProfile) -> RuntimeSummary:
-    checked: dict[str, ProfileStatus] = getattr(request.app.state, "profile_status", {})
-    status = checked.get(name)
+    prober: RuntimeProber | None = getattr(request.app.state, "runtime_prober", None)
+    status = prober.status.get(name) if prober else None
     return RuntimeSummary(
         name=name,
         vllm_executable=str(profile.vllm_executable),
@@ -90,6 +90,42 @@ def _hub_cache(profile: RuntimeProfile) -> tuple[Path, CacheSource]:
 @router.get("", name="list", summary="List runtimes", **scoped("read"))
 async def list_runtimes(request: Request) -> RuntimeList:
     return RuntimeList(items=runtime_summaries(request))
+
+
+RESCAN_DESCRIPTION = (
+    "Run `vllm --version` again in the profile's environment and return the fresh result, "
+    "e.g. after installing or upgrading vLLM. Waits for the probe to finish. Records a "
+    "`runtime.rescanned` event per profile. Profiles themselves come from the configuration "
+    "loaded at startup and are not reloaded."
+)
+
+
+@router.post(
+    "/rescan",
+    name="rescan_all",
+    summary="Re-validate all runtimes",
+    description=RESCAN_DESCRIPTION,
+    **scoped("admin"),
+)
+async def rescan_runtimes(request: Request) -> RuntimeList:
+    prober: RuntimeProber = request.app.state.runtime_prober
+    await prober.probe_all()
+    return RuntimeList(items=runtime_summaries(request))
+
+
+@router.post(
+    "/{name}/rescan",
+    name="rescan",
+    summary="Re-validate a runtime",
+    description=RESCAN_DESCRIPTION,
+    **scoped("admin"),
+    responses=NOT_FOUND,
+)
+async def rescan_runtime(name: str, request: Request) -> RuntimeSummary:
+    profile = _profile(request, name)
+    prober: RuntimeProber = request.app.state.runtime_prober
+    await prober.probe(name)
+    return _summary(request, name, profile)
 
 
 @router.get("/{name}", name="get", summary="Get a runtime", **scoped("read"), responses=NOT_FOUND)
