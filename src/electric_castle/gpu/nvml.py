@@ -5,15 +5,14 @@ from __future__ import annotations
 import contextlib
 import importlib
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import ModuleType
-from typing import Any, TypeVar
+from typing import Any
 
 from electric_castle.domain.gpu import GpuDevice, GpuProcessUsage, GpuSample
 from electric_castle.gpu.base import GpuProvider, GpuProviderError, cuda_visibility_env
-
-T = TypeVar("T")
+from electric_castle.gpu.util import call_optional
 
 _MIG_NAME_RE = re.compile(r"\bMIG\s+(\S+)\s*$")
 
@@ -106,8 +105,12 @@ class NvmlProvider(GpuProvider):
                 kind="mig",
                 parent_uuid=parent.uuid,
                 mig_profile=self._mig_profile(mig, name),
-                mig_gi_id=self._optional(nvml.nvmlDeviceGetGpuInstanceId, mig),
-                mig_ci_id=self._optional(nvml.nvmlDeviceGetComputeInstanceId, mig),
+                mig_gi_id=call_optional(
+                    nvml.nvmlDeviceGetGpuInstanceId, mig, ignore=nvml.NVMLError
+                ),
+                mig_ci_id=call_optional(
+                    nvml.nvmlDeviceGetComputeInstanceId, mig, ignore=nvml.NVMLError
+                ),
             )
             result.append((device, mig))
         return result
@@ -116,20 +119,18 @@ class NvmlProvider(GpuProvider):
         """``3g.40gb`` style profile: from the device name, else from its attributes."""
         if match := _MIG_NAME_RE.search(name):
             return match.group(1)
-        attrs = self._optional(self.nvml.nvmlDeviceGetAttributes, mig)
+        attrs = call_optional(
+            self.nvml.nvmlDeviceGetAttributes, mig, ignore=self.nvml.NVMLError
+        )
         if attrs is not None:
             gib = round(attrs.memorySizeMB / 1024)
             return f"{attrs.gpuInstanceSliceCount}g.{gib}gb"
         return "unknown"
 
-    def _optional(self, fn: Callable[..., T], *args: Any) -> T | None:
-        try:
-            return fn(*args)
-        except self.nvml.NVMLError:
-            return None
-
     def _mig_enabled(self, handle: Any) -> bool:
-        mode = self._optional(self.nvml.nvmlDeviceGetMigMode, handle)
+        mode = call_optional(
+            self.nvml.nvmlDeviceGetMigMode, handle, ignore=self.nvml.NVMLError
+        )
         return bool(mode and mode[0])
 
     def rescan(self) -> None:
@@ -154,11 +155,18 @@ class NvmlProvider(GpuProvider):
                 # Not supported on MIG handles; power and temperature belong to the parent.
                 util = power_mw = temp = None
             else:
-                rates = self._optional(nvml.nvmlDeviceGetUtilizationRates, handle)
+                rates = call_optional(
+                    nvml.nvmlDeviceGetUtilizationRates, handle, ignore=nvml.NVMLError
+                )
                 util = None if rates is None else rates.gpu
-                power_mw = self._optional(nvml.nvmlDeviceGetPowerUsage, handle)
-                temp = self._optional(
-                    nvml.nvmlDeviceGetTemperature, handle, nvml.NVML_TEMPERATURE_GPU
+                power_mw = call_optional(
+                    nvml.nvmlDeviceGetPowerUsage, handle, ignore=nvml.NVMLError
+                )
+                temp = call_optional(
+                    nvml.nvmlDeviceGetTemperature,
+                    handle,
+                    nvml.NVML_TEMPERATURE_GPU,
+                    ignore=nvml.NVMLError,
                 )
             samples.append(
                 GpuSample(
@@ -177,7 +185,9 @@ class NvmlProvider(GpuProvider):
         nvml = self.nvml
         usage = []
         for device, handle in self._handles:
-            procs = self._optional(nvml.nvmlDeviceGetComputeRunningProcesses, handle)
+            procs = call_optional(
+                nvml.nvmlDeviceGetComputeRunningProcesses, handle, ignore=nvml.NVMLError
+            )
             for proc in procs or []:
                 used = None if device.mig_enabled else getattr(proc, "usedGpuMemory", None)
                 usage.append(

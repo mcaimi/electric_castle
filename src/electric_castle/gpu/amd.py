@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import ModuleType
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from electric_castle.domain.gpu import GpuDevice, GpuProcessUsage, GpuSample
 from electric_castle.gpu.base import GpuProvider, GpuProviderError
-
-T = TypeVar("T")
+from electric_castle.gpu.util import call_optional
 
 AmdVisibility = Literal["hip", "rocr"]
 
@@ -80,7 +79,9 @@ class AmdSmiProvider(GpuProvider):
         found.sort(key=lambda item: item[0])
         result = []
         for index, (bdf, handle) in enumerate(found):
-            asic = self._optional(smi.amdsmi_get_gpu_asic_info, handle) or {}
+            asic = call_optional(
+                smi.amdsmi_get_gpu_asic_info, handle, ignore=smi.AmdSmiException
+            ) or {}
             device = GpuDevice(
                 uuid=str(smi.amdsmi_get_gpu_device_uuid(handle)),
                 index=index,
@@ -94,18 +95,16 @@ class AmdSmiProvider(GpuProvider):
             result.append((device, handle))
         return result
 
-    def _optional(self, fn: Callable[..., T], *args: Any) -> T | None:
-        try:
-            return fn(*args)
-        except self.smi.AmdSmiException:
-            return None
-
     def _temperature(self, handle: Any) -> float | None:
         smi = self.smi
         for sensor in (smi.AmdSmiTemperatureType.EDGE, smi.AmdSmiTemperatureType.HOTSPOT):
             value = _number(
-                self._optional(
-                    smi.amdsmi_get_temp_metric, handle, sensor, smi.AmdSmiTemperatureMetric.CURRENT
+                call_optional(
+                    smi.amdsmi_get_temp_metric,
+                    handle,
+                    sensor,
+                    smi.AmdSmiTemperatureMetric.CURRENT,
+                    ignore=smi.AmdSmiException,
                 )
             )
             if value is not None:
@@ -113,7 +112,10 @@ class AmdSmiProvider(GpuProvider):
         return None
 
     def _power(self, handle: Any) -> float | None:
-        info = self._optional(self.smi.amdsmi_get_power_info, handle) or {}
+        info = (
+            call_optional(self.smi.amdsmi_get_power_info, handle, ignore=self.smi.AmdSmiException)
+            or {}
+        )
         for key in ("current_socket_power", "average_socket_power", "socket_power"):
             value = _number(info.get(key))
             if value is not None:
@@ -132,7 +134,9 @@ class AmdSmiProvider(GpuProvider):
                 used = smi.amdsmi_get_gpu_memory_usage(handle, smi.AmdSmiMemoryType.VRAM)
             except smi.AmdSmiException as exc:
                 raise GpuProviderError(f"cannot read memory of {device.uuid}: {exc}") from exc
-            activity = self._optional(smi.amdsmi_get_gpu_activity, handle) or {}
+            activity = (
+                call_optional(smi.amdsmi_get_gpu_activity, handle, ignore=smi.AmdSmiException) or {}
+            )
             gfx = _number(activity.get("gfx_activity"))
             samples.append(
                 GpuSample(
@@ -151,7 +155,10 @@ class AmdSmiProvider(GpuProvider):
         smi = self.smi
         usage = []
         for device, handle in self._handles:
-            procs = self._optional(smi.amdsmi_get_gpu_process_list, handle) or []
+            procs = (
+                call_optional(smi.amdsmi_get_gpu_process_list, handle, ignore=smi.AmdSmiException)
+                or []
+            )
             for proc in procs:
                 if not isinstance(proc, dict):
                     continue  # pre-6.x bindings return opaque handles without memory data

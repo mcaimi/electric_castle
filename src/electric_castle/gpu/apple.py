@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any
@@ -14,6 +14,7 @@ import psutil
 
 from electric_castle.domain.gpu import GpuDevice, GpuProcessUsage, GpuSample
 from electric_castle.gpu.base import GpuProvider, GpuProviderError
+from electric_castle.gpu.util import call_optional
 
 # Nominal sampler interval: actop scales interval energy to this many seconds,
 # so with 1 s the reported ``gpu_W`` value is already in watts.
@@ -30,13 +31,6 @@ def _apple_silicon_gpu_id() -> str:
 
     device = Metal.MTLCreateSystemDefaultDevice()
     return hex(device.registryID())  # IOKit registry ID
-
-
-def _optional[T](fn: Callable[..., T], *args: Any) -> T | None:
-    try:
-        return fn(*args)
-    except Exception:
-        return None
 
 
 def _rss(pid: int) -> int | None:
@@ -177,16 +171,16 @@ class AppleProvider(GpuProvider):
                     sampled_at=now,
                     memory_used_bytes=int(ram["used_bytes"]),
                     memory_total_bytes=int(ram["total_bytes"]),
-                    utilization_ratio=_optional(self._utilization),
-                    power_watts=_optional(self._power),
-                    temperature_celsius=_optional(self._temperature),
+                    utilization_ratio=call_optional(self._utilization),
+                    power_watts=call_optional(self._power),
+                    temperature_celsius=call_optional(self._temperature),
                 )
             )
         return samples
 
     def process_usage(self) -> list[GpuProcessUsage]:
         registry = self._module(self._registry)
-        pids = _optional(registry.get_gpu_time_by_pid) or {}
+        pids = call_optional(registry.get_gpu_time_by_pid) or {}
         usage = []
         for device, _ in self._handles:
             for pid in sorted(pids):
