@@ -82,8 +82,7 @@ async def test_event_retention(running_app: FastAPI) -> None:
         repo = EventRepo(session)
         repo.add(now - timedelta(days=40), "test.old")
         repo.add(now - timedelta(days=1), "test.recent")
-    keeper = Housekeeper(sessions, event_retention_days=30)
-    assert await keeper.run_once() == 1
+    assert await Housekeeper(sessions, event_retention_days=30).run_once() == 1
     async with sessions() as session:
         rows = await EventRepo(session).list_events(types=["test.old", "test.recent"])
         kinds = [e.type for e in rows]

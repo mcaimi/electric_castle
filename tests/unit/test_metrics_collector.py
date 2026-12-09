@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from electric_castle.domain.gpu import GpuProcessUsage, GpuSample
+from electric_castle.domain.gpu import GpuProcessUsage, GpuSample, GpuTelemetry
 from electric_castle.metrics.collector import _rate, foreign_memory
-from electric_castle.metrics.gpu_sampler import GpuTelemetry
 
 GIB = 1024**3
 
