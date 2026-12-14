@@ -5,6 +5,8 @@
 ARG BASE_IMAGE=localhost/electric-castle-base:latest
 FROM ${BASE_IMAGE}
 
+# Add drm libraries for AMDGPU driver
+RUN apt update && apt install -y libdrm-amdgpu1
 # Add the extra's dependencies to the existing venv; the project is already installed.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project --inexact --extra amd
